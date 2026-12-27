@@ -39,10 +39,10 @@ for (const p of players) await p.connect(code);
 await until(() => host.view?.players.every((p) => p.connected), "all connected");
 assert(host.view.vipId === players[0].view.you.id, "first player is VIP");
 
-players[1].send({ type: "continue" });
+players[1].send({ type: "continue", phase: players[1].view.phase });
 await sleep(200);
 assert(players[1].errors.length === 1, "non-VIP can't start");
-players[0].send({ type: "continue" });
+players[0].send({ type: "continue", phase: players[0].view.phase });
 await until(() => host.view.phase === "upload", "upload phase");
 assert(host.view.perPlayer === 4, "3 players -> 4 photos each");
 assert((await dup.req(`/rooms/${code}/join`, { method: "POST", body: JSON.stringify({ name: "Late" }) })).status === 403, "room locked after start");
@@ -66,14 +66,14 @@ while (host.view.phase === "turn") {
   assert((await players[0].req(url.replace("/picster/api", ""))).status === 200, `turn ${index}: current photo visible`);
   for (const p of players) {
     await until(() => p.view.turn?.index === index, "phone synced");
-    if (p.view.turn.mine) p.send({ type: "gift", playerId: players.find((o) => o !== p).view.you.id });
-    else p.send({ type: "answer", gap: Math.floor(Math.random() * (p.view.timeline.length + 1)), guess: players.find((o) => o !== p).view.you.id });
+    if (p.view.turn.mine) p.send({ type: "gift", turn: index, playerId: players.find((o) => o !== p).view.you.id });
+    else p.send({ type: "answer", turn: index, gap: Math.floor(Math.random() * (p.view.timeline.length + 1)), guess: players.find((o) => o !== p).view.you.id });
   }
   await until(() => host.view.phase === "reveal", "reveal after everyone answered");
   const owners = host.view.players.filter((p) => !host.view.reveal.results[p.id]);
   assert(owners.length === 1 && owners[0].id === host.view.reveal.card.owner, `turn ${index}: owner excluded from results`);
   turns++;
-  host.send({ type: "continue" });
+  host.send({ type: "continue", phase: host.view.phase });
   await until(() => host.view.phase !== "reveal", "next after reveal");
 }
 assert(turns === 12, "played 12 turns");
@@ -84,7 +84,7 @@ const total = host.view.players.reduce((s, p) => s + p.score, 0);
 console.log("scores", host.view.players.map((p) => `${p.name}:${p.score}`).join(" "));
 assert(total > 0, "points awarded");
 
-host.send({ type: "continue" });
+host.send({ type: "continue", phase: host.view.phase });
 await until(() => host.view.phase === "final-questions", "final questions");
 players[0].send({ type: "final-answer", question: 0, date: null });
 players[1].send({ type: "final-answer", question: 0, date: { y: 2015 } });
@@ -106,7 +106,7 @@ await until(() => host.view.phase === "final-reveal", "final reveal");
 const fs = host.view.final.reveal.scores;
 assert(fs[ann] === 500 && fs[bob] === 0 && fs[cy] === 167, `final scores ${JSON.stringify(fs)}`);
 
-host.send({ type: "continue" });
+host.send({ type: "continue", phase: host.view.phase });
 await until(() => host.view.phase === "podium", "podium");
 assert(host.view.credits.length === 12, "credits list photos");
 players[0].send({ type: "play-again" });
@@ -121,7 +121,7 @@ await players[1].connect(code);
 await until(() => host.view.players.find((p) => p.name === "Bob").connected, "Bob reconnected");
 
 // quit flow
-for (const step of ["continue"]) host.send({ type: step });
+host.send({ type: "continue", phase: host.view.phase });
 await until(() => host.view.phase === "upload", "upload again");
 for (const p of players) for (let k = 0; k < 4; k++) await p.req(`/rooms/${code}/photos?y=2015&m=${k + 1}`, { method: "POST", body: jpeg(k), headers: { "Content-Type": "image/jpeg" } });
 await until(() => host.view.phase === "turn", "turn again", 10000);
@@ -132,8 +132,8 @@ assert(host.errors.at(-1) === "Not now", "quit only allowed at podium");
 // rate limiting with wrong codes
 const attacker = await client("attacker");
 let limited = false;
-for (let i = 0; i < 15; i++) {
-  const r = await attacker.req(`/rooms/ZZZZZ${"ABCDEFGHJKLMNPQ"[i]}/join`, { method: "POST", body: JSON.stringify({ name: "x" }) });
+for (let i = 0; i < 40; i++) {
+  const r = await attacker.req(`/rooms/ZZZZ${"ABCDEFGHJKLMNPQRSTUVWXYZ"[i % 24]}${"ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.floor(i / 24)]}/join`, { method: "POST", body: JSON.stringify({ name: "x" }) });
   if (r.status === 429) { limited = true; break; }
 }
 assert(limited, "join attempts rate limited");

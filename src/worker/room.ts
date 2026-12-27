@@ -28,6 +28,7 @@ import {
 } from "../shared/game";
 
 const IDLE_MS = 60 * 60 * 1000;
+const STALE_MS = 40_000;
 
 interface Player {
   id: string;
@@ -74,16 +75,21 @@ interface State {
     locked: string[];
     scores: Record<string, number> | null;
   } | null;
+  kicked: string[];
+  paused: boolean;
   expiresAt: number;
 }
 
 type Viewer = "host" | string;
+type Attachment = { viewer: Viewer; at: number };
 type Failure = { error: string; status: number };
 
 const randomId = () =>
   btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12))))
     .replace(/\+/g, "-")
     .replace(/\//g, "_");
+
+const viewerOf = (ws: WebSocket) => (ws.deserializeAttachment() as Attachment).viewer;
 
 const notFound: Failure = { error: "Room not found", status: 404 };
 
@@ -93,13 +99,13 @@ export class Room extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.state = ctx.storage.kv.get<State>("state") ?? null;
-    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, data BLOB NOT NULL)");
-    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS avatars (id TEXT PRIMARY KEY, data BLOB NOT NULL)");
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
   create(code: string, hostSecret: string) {
     if (this.state) return false;
+    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, data BLOB NOT NULL)");
+    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS avatars (id TEXT PRIMARY KEY, data BLOB NOT NULL)");
     this.state = {
       code,
       hostSecret,
@@ -117,6 +123,8 @@ export class Room extends DurableObject<Env> {
       reveal: null,
       previousScores: {},
       final: null,
+      kicked: [],
+      paused: false,
       expiresAt: 0,
     };
     this.save();
@@ -128,6 +136,7 @@ export class Room extends DurableObject<Env> {
     if (!s) return notFound;
     if (s.players.some((p) => p.secret === secret)) return { ok: true };
     if (secret === s.hostSecret) return { error: "This device is the host screen", status: 409 };
+    if (s.kicked.includes(secret)) return { error: "You were removed from this room", status: 403 };
     if (s.phase !== "lobby") return { error: "This game has already started", status: 403 };
     if (s.players.length >= MAX_PLAYERS) return { error: "This room is full", status: 403 };
     const name = rawName
@@ -172,8 +181,7 @@ export class Room extends DurableObject<Env> {
     const id = randomId();
     this.ctx.storage.sql.exec("INSERT INTO photos (id, data) VALUES (?, ?)", id, bytes);
     s.photos.push({ id, owner: player.id, date: { y: date.y, m: date.m } });
-    if (s.players.every((p) => s.photos.filter((photo) => photo.owner === p.id).length >= s.perPlayer))
-      this.startGame();
+    this.startIfAllUploaded();
     this.commit();
     return { id };
   }
@@ -222,8 +230,9 @@ export class Room extends DurableObject<Env> {
     if (!viewer) return Response.json({ error: "Room not found" }, { status: 404 });
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [viewer]);
-    server.serializeAttachment(viewer);
-    this.broadcast();
+    server.serializeAttachment({ viewer, at: Date.now() } satisfies Attachment);
+    if (viewer !== "host") this.resume();
+    this.commit();
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -236,7 +245,9 @@ export class Room extends DurableObject<Env> {
     } catch {
       return;
     }
-    const viewer = ws.deserializeAttachment() as Viewer;
+    if (!message || typeof message !== "object") return;
+    const viewer = viewerOf(ws);
+    if (viewer !== "host") this.resume();
     const fail = this.handle(viewer, message);
     if (fail) this.send(ws, { type: "error", message: fail });
     else this.commit();
@@ -256,6 +267,11 @@ export class Room extends DurableObject<Env> {
     const now = Date.now();
     if (now >= s.expiresAt) return this.close();
     if (s.deadline && now >= s.deadline - 50) {
+      if (!this.connectedPlayers().length) {
+        s.paused = true;
+        s.deadline = null;
+        return this.save(false);
+      }
       if (s.phase === "intro") this.startTurn();
       else if (s.phase === "turn") this.revealTurn();
       else if (s.phase === "reveal") this.nextTurn();
@@ -272,6 +288,7 @@ export class Room extends DurableObject<Env> {
     switch (message.type) {
       case "continue": {
         if (!isController) return "Only the host or VIP can do that";
+        if (message.phase !== s.phase) return null;
         if (s.phase === "lobby") {
           if (s.players.length < MIN_PLAYERS) return `Need at least ${MIN_PLAYERS} players`;
           s.perPlayer = photosPerPlayer(s.players.length);
@@ -298,7 +315,9 @@ export class Room extends DurableObject<Env> {
         if (s.phase !== "lobby" && s.phase !== "upload") return "Can't kick during the game";
         const target = s.players.find((p) => p.id === message.playerId);
         if (!target) return "Player not found";
+        if (s.phase === "upload" && s.players.length <= 2) return "Need at least 2 players";
         s.players = s.players.filter((p) => p !== target);
+        s.kicked.push(target.secret);
         this.removePhotos((p) => p.owner === target.id);
         this.ctx.storage.sql.exec("DELETE FROM avatars WHERE id = ?", target.id);
         for (const ws of this.ctx.getWebSockets(target.id)) {
@@ -306,12 +325,13 @@ export class Room extends DurableObject<Env> {
           ws.close(4001, "kicked");
         }
         if (s.vipId === target.id) s.vipId = s.players[0]?.id ?? null;
+        this.startIfAllUploaded();
         return null;
       }
 
       case "answer": {
         const photo = this.currentPhoto();
-        if (s.phase !== "turn" || !player || !photo) return "Not your turn";
+        if (s.phase !== "turn" || !player || !photo || message.turn !== s.turnIndex) return "That turn is over";
         if (photo.owner === player.id) return "That's your own photo";
         if (s.answers[player.id]) return "Already locked in";
         const { gap, guess } = message;
@@ -324,7 +344,8 @@ export class Room extends DurableObject<Env> {
 
       case "gift": {
         const photo = this.currentPhoto();
-        if (s.phase !== "turn" || !player || photo?.owner !== player.id) return "Not your photo";
+        if (s.phase !== "turn" || !player || message.turn !== s.turnIndex) return "That turn is over";
+        if (photo?.owner !== player.id) return "Not your photo";
         if (s.gift) return "Already gifted";
         if (message.playerId === player.id || !s.players.some((p) => p.id === message.playerId)) return "Invalid player";
         s.gift = message.playerId;
@@ -348,11 +369,14 @@ export class Room extends DurableObject<Env> {
         if (s.phase !== "final-order" || !final || !player) return "Not now";
         if (final.locked.includes(player.id)) return "Already locked in";
         const order = message.order;
-        if (!Array.isArray(order) || new Set(order).size !== order.length || order.some((id) => !final.dates[id]))
-          return "Invalid order";
+        const valid =
+          Array.isArray(order) &&
+          new Set(order).size === order.length &&
+          order.every((id) => typeof id === "string" && Object.hasOwn(final.dates, id));
+        if (!valid) return "Invalid order";
         final.orders[player.id] = order;
         if (message.lock) final.locked.push(player.id);
-        if (this.connectedPlayers().every((p) => final.locked.includes(p.id))) this.revealFinal();
+        if (this.allLocked()) this.revealFinal();
         return null;
       }
 
@@ -390,13 +414,9 @@ export class Room extends DurableObject<Env> {
     const order: Photo[] = [];
     while (remaining.length) {
       const last = order.at(-1)?.owner;
-      const counts = new Map<string, number>();
-      for (const p of remaining) counts.set(p.owner, (counts.get(p.owner) ?? 0) + 1);
       const others = remaining.filter((p) => p.owner !== last);
       const pool = others.length ? others : remaining;
-      const most = Math.max(...pool.map((p) => counts.get(p.owner)!));
-      const candidates = pool.filter((p) => counts.get(p.owner) === most);
-      const pick = candidates[Math.floor(Math.random() * candidates.length)];
+      const pick = pool[Math.floor(Math.random() * pool.length)];
       order.push(pick);
       remaining.splice(remaining.indexOf(pick), 1);
     }
@@ -465,7 +485,7 @@ export class Room extends DurableObject<Env> {
     let undecided = false;
     for (let q = 0; q < FINAL_QUESTIONS.length; q++) {
       const responses = participants.map((p) => final.answers[p.id]?.[q]);
-      if (responses.every((r) => typeof r === "object")) {
+      if (responses.every((r) => typeof r === "object") && answeredBy(q).length >= 2) {
         chosen = q;
         break;
       }
@@ -479,7 +499,7 @@ export class Room extends DurableObject<Env> {
       const best = Math.max(...counts);
       chosen = best >= 2 ? counts.indexOf(best) : null;
       if (chosen === null) {
-        if (force) s.phase = "podium";
+        s.phase = "podium";
         return;
       }
     }
@@ -517,8 +537,9 @@ export class Room extends DurableObject<Env> {
     if (!s) return;
     if (s.phase === "turn" && this.turnComplete(closed)) this.revealTurn();
     if (s.phase === "final-questions") this.resolveFinal(false, closed);
-    if (s.phase === "final-order" && this.connectedPlayers(closed).every((p) => s.final!.locked.includes(p.id)))
-      this.revealFinal();
+    if (s.phase === "final-order" && this.allLocked(closed)) this.revealFinal();
+    const connected = this.connectedPlayers(closed);
+    if (!connected.some((p) => p.id === s.vipId) && connected.length) s.vipId = connected[0].id;
     this.commit(closed);
   }
 
@@ -526,9 +547,44 @@ export class Room extends DurableObject<Env> {
     return this.ctx.getWebSockets().filter((ws) => ws !== exclude && ws.readyState === WebSocket.OPEN);
   }
 
+  private connectedViewers(exclude?: WebSocket) {
+    const now = Date.now();
+    const alive = (ws: WebSocket) => {
+      const pinged = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
+      return now - Math.max(pinged, (ws.deserializeAttachment() as Attachment).at) < STALE_MS;
+    };
+    return new Set(this.openSockets(exclude).filter(alive).map(viewerOf));
+  }
+
   private connectedPlayers(exclude?: WebSocket) {
-    const connected = new Set(this.openSockets(exclude).map((ws) => ws.deserializeAttachment() as Viewer));
+    const connected = this.connectedViewers(exclude);
     return this.state!.players.filter((p) => connected.has(p.id));
+  }
+
+  private allLocked(exclude?: WebSocket) {
+    const connected = this.connectedPlayers(exclude);
+    return connected.length > 0 && connected.every((p) => this.state!.final!.locked.includes(p.id));
+  }
+
+  private startIfAllUploaded() {
+    const s = this.state!;
+    const done = s.players.every((p) => s.photos.filter((photo) => photo.owner === p.id).length >= s.perPlayer);
+    if (s.phase === "upload" && s.players.length && done) this.startGame();
+  }
+
+  private resume() {
+    const s = this.state!;
+    if (!s.paused) return;
+    s.paused = false;
+    const duration =
+      s.phase === "intro"
+        ? INTRO_MS
+        : s.phase === "reveal"
+          ? REVEAL_MS
+          : s.phase === "final-order"
+            ? orderMs(Object.keys(s.final!.dates).length)
+            : TURN_MS;
+    s.deadline = Date.now() + duration;
   }
 
   private viewerFor(secret: string): Viewer | null {
@@ -554,10 +610,10 @@ export class Room extends DurableObject<Env> {
     void this.ctx.storage.deleteAll();
   }
 
-  private save() {
+  private save(touch = true) {
     const s = this.state;
     if (!s) return;
-    s.expiresAt = Date.now() + IDLE_MS;
+    if (touch) s.expiresAt = Date.now() + IDLE_MS;
     this.ctx.storage.kv.put("state", s);
     this.scheduleAlarm();
   }
@@ -580,10 +636,8 @@ export class Room extends DurableObject<Env> {
 
   private broadcast(exclude?: WebSocket) {
     if (!this.state) return;
-    const sockets = this.openSockets(exclude);
-    const connected = new Set(sockets.map((ws) => ws.deserializeAttachment() as Viewer));
-    for (const ws of sockets)
-      this.send(ws, { type: "state", view: this.view(ws.deserializeAttachment() as Viewer, connected) });
+    const connected = this.connectedViewers(exclude);
+    for (const ws of this.openSockets(exclude)) this.send(ws, { type: "state", view: this.view(viewerOf(ws), connected) });
   }
 
   private view(viewer: Viewer, connected: Set<Viewer>): View {
@@ -629,7 +683,7 @@ export class Room extends DurableObject<Env> {
               total: s.order.length,
               photo: photoUrl(current.id),
               mine: current.owner === viewer,
-              answered: [...Object.keys(s.answers), ...(s.gift ? [current.owner] : [])],
+              answered: [...Object.keys(s.answers), ...(s.gift ? [current.owner] : [])].sort(),
               myAnswer: s.answers[viewer] ? { gap: s.answers[viewer].gap, guess: s.answers[viewer].guess } : null,
               myGift: current.owner === viewer ? s.gift : null,
             }

@@ -125,7 +125,7 @@ function HostLobby({ room }: { room: Room }) {
               transition={{ ...spring, delay: 0.7 }}
             />
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <Button disabled={!enough} onClick={() => send({ type: "continue" })} style={{ fontSize: 28 }}>
+              <Button disabled={!enough} onClick={() => send({ type: "continue", phase: view.phase })} style={{ fontSize: 28 }}>
                 Everybody's in →
               </Button>
               <span className="muted">
@@ -206,7 +206,7 @@ function HostUpload({ room }: { room: Room }) {
         })}
       </div>
       <div style={{ display: "flex", justifyContent: "center" }}>
-        <Button variant="ghost" disabled={total < 2} onClick={() => send({ type: "continue" })}>
+        <Button variant="ghost" disabled={total < 2} onClick={() => send({ type: "continue", phase: view.phase })}>
           Start with the photos we have
         </Button>
       </div>
@@ -328,7 +328,8 @@ function HostTurn({ room }: { room: Room }) {
 function SidePanel({ view, step }: { view: View; step: number }) {
   const reveal = view.reveal;
   const turn = view.turn!;
-  const ranked = rankPlayers(view.players, step >= 4 ? undefined : view.previousScores);
+  const before = reveal && step < 4 ? view.previousScores : undefined;
+  const ranked = rankPlayers(view.players, before);
   return (
     <div className="side-panel">
       {ranked.map((p) => {
@@ -358,7 +359,7 @@ function SidePanel({ view, step }: { view: View; step: number }) {
               {reveal && step >= 4 ? (
                 <CountUp from={view.previousScores[p.id] ?? 0} to={p.score} />
               ) : (
-                (view.previousScores[p.id] ?? p.score)
+                (before?.[p.id] ?? p.score)
               )}
             </span>
             <AnimatePresence>
@@ -469,7 +470,7 @@ function HostLeaderboard({ room }: { room: Room }) {
         Halftime standings
       </motion.h2>
       <Leaderboard view={view} />
-      <Button onClick={() => send({ type: "continue" })} style={{ fontSize: 26 }}>
+      <Button onClick={() => send({ type: "continue", phase: view.phase })} style={{ fontSize: 26 }}>
         On to the final round →
       </Button>
     </Screen>
@@ -564,7 +565,7 @@ function HostFinal({ room }: { room: Room }) {
                   </motion.div>
                 ))}
               </div>
-              <Button variant="ghost" onClick={() => send({ type: "continue" })}>
+              <Button variant="ghost" onClick={() => send({ type: "continue", phase: view.phase })}>
                 Stop waiting, pick a question
               </Button>
             </motion.div>
@@ -624,7 +625,7 @@ function HostFinalReveal({ room }: { room: Room }) {
         ))}
       </motion.div>
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: scoresDelay + 0.8 }}>
-        <Button onClick={() => send({ type: "continue" })} style={{ fontSize: 28 }}>
+        <Button onClick={() => send({ type: "continue", phase: view.phase })} style={{ fontSize: 28 }}>
           Crown the winners 👑
         </Button>
       </motion.div>

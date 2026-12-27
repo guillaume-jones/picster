@@ -75,7 +75,7 @@ const isVip = (room: Room) => room.view.you.kind === "player" && room.view.you.v
 function VipButton({ room, children, disabled }: { room: Room; children: ReactNode; disabled?: boolean }) {
   if (!isVip(room)) return null;
   return (
-    <Button className="btn-block" disabled={disabled} onClick={() => room.send({ type: "continue" })}>
+    <Button className="btn-block" disabled={disabled} onClick={() => room.send({ type: "continue", phase: room.view.phase })}>
       {children}
     </Button>
   );
@@ -391,14 +391,14 @@ function Place({ room, me }: Props) {
           ))}
         </div>
         {turn.mine ? (
-          <Button className="btn-block" disabled={!guess} onClick={() => guess && send({ type: "gift", playerId: guess })}>
+          <Button className="btn-block" disabled={!guess} onClick={() => guess && send({ type: "gift", turn: turn.index, playerId: guess })}>
             {guess ? "Lock it in" : "Pick someone first"}
           </Button>
         ) : (
           <Button
             className="btn-block"
             disabled={gap === null}
-            onClick={() => gap !== null && send({ type: "answer", gap, guess })}
+            onClick={() => gap !== null && send({ type: "answer", turn: turn.index, gap, guess })}
           >
             {gap === null ? "Tap a spot first" : "Lock it in"}
           </Button>
@@ -528,7 +528,12 @@ function FinalQuestion({ room, me }: Props) {
     setDate({});
   };
 
-  if (!question) return <LookUp me={me} text="Waiting for everyone…" />;
+  if (!question)
+    return (
+      <LookUp me={me} text="Waiting for everyone…">
+        <VipButton room={room}>Stop waiting, pick a question</VipButton>
+      </LookUp>
+    );
   return (
     <Screen className="phone">
       <AnimatePresence mode="wait">

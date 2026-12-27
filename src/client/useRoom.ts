@@ -55,7 +55,8 @@ export function useRoom(code: string) {
         else end(message.reason);
       };
       ws.onclose = (event) => {
-        if (socket.current === ws) socket.current = null;
+        if (socket.current !== ws) return;
+        socket.current = null;
         setConnected(false);
         if (event.code === 4000) return end("closed");
         if (event.code === 4001) return end("kicked");
@@ -67,16 +68,23 @@ export function useRoom(code: string) {
       };
     };
 
+    const reconnectNow = () => {
+      const stale = socket.current;
+      socket.current = null;
+      stale?.close();
+      connect();
+    };
+
     const wake = () => {
       if (document.visibilityState !== "visible") return;
-      if (Date.now() - lastMessageAt > STALE_MS) socket.current?.close();
-      connect();
+      if (Date.now() - lastMessageAt > STALE_MS) reconnectNow();
+      else connect();
     };
 
     const heartbeat = window.setInterval(() => {
       const ws = socket.current;
       if (ws?.readyState !== WebSocket.OPEN) return;
-      if (Date.now() - lastMessageAt > STALE_MS) ws.close();
+      if (Date.now() - lastMessageAt > STALE_MS) reconnectNow();
       else ws.send("ping");
     }, HEARTBEAT_MS);
 

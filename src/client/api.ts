@@ -82,7 +82,7 @@ export async function readPhotoDate(file: File): Promise<Required<YM> | null> {
   const pickedJustNow = Date.now() - file.lastModified < 10 * 60 * 1000;
   if (file.lastModified && !pickedJustNow) candidates.push(new Date(file.lastModified));
   const oldest = candidates
-    .filter((d) => !Number.isNaN(d.getTime()) && d.getFullYear() >= 1990 && d.getTime() <= Date.now())
+    .filter((d) => !Number.isNaN(d.getTime()) && d.getFullYear() > 1970 && d.getTime() <= Date.now())
     .sort((a, b) => a.getTime() - b.getTime())[0];
   return oldest ? { y: oldest.getFullYear(), m: oldest.getMonth() + 1 } : null;
 }

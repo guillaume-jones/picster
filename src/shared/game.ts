@@ -83,7 +83,7 @@ export const formatYM = (d: YM) =>
 export const isValidYM = (d: unknown, monthRequired: boolean): d is YM => {
   if (!d || typeof d !== "object") return false;
   const { y, m } = d as YM;
-  const thisYear = new Date().getFullYear();
+  const thisYear = new Date(Date.now() + 14 * 3600_000).getUTCFullYear();
   if (!Number.isInteger(y) || y < 1900 || y > thisYear) return false;
   if (m === undefined) return !monthRequired;
   return Number.isInteger(m) && m >= 1 && m <= 12;
@@ -108,7 +108,7 @@ export const orderScore = (order: string[], dates: Record<string, YM>) => {
   const ids = Object.keys(dates);
   const totalPairs = (ids.length * (ids.length - 1)) / 2;
   if (!totalPairs) return 0;
-  const placed = order.filter((id) => dates[id]);
+  const placed = order.filter((id) => Object.hasOwn(dates, id));
   let correct = 0;
   for (let i = 0; i < placed.length; i++)
     for (let j = i + 1; j < placed.length; j++)
@@ -197,10 +197,10 @@ export interface View {
 }
 
 export type ClientMessage =
-  | { type: "continue" }
+  | { type: "continue"; phase: Phase }
   | { type: "kick"; playerId: string }
-  | { type: "answer"; gap: number; guess: string | null }
-  | { type: "gift"; playerId: string }
+  | { type: "answer"; turn: number; gap: number; guess: string | null }
+  | { type: "gift"; turn: number; playerId: string }
   | { type: "final-answer"; question: number; date: YM | null }
   | { type: "order"; order: string[]; lock: boolean }
   | { type: "play-again" }
