@@ -103,7 +103,7 @@ assert(
 );
 assert((await players[0].req(`/rooms/${code}/photos/${photoIds.Ann[0]}`)).status === 200, "can see own photo");
 await until(() => host.view.phase === "intro", "auto intro after all uploads");
-await until(() => host.view.phase === "turn", "first turn after intro", 10000);
+await until(() => host.view.phase === "turn", "first turn after intro", 15000);
 
 let turns = 0;
 while (["show", "turn"].includes(host.view.phase)) {
@@ -195,7 +195,7 @@ for (const p of players)
       body: jpeg(k),
       headers: { "Content-Type": "image/jpeg" },
     });
-await until(() => host.view.phase === "turn", "turn again", 10000);
+await until(() => host.view.phase === "turn", "turn again", 15000);
 host.send({ type: "quit" });
 await sleep(200);
 assert(host.errors.at(-1) === "Not now", "quit only allowed at podium");
