@@ -248,12 +248,14 @@ function HostTurn({ room }: { room: Room }) {
   const reveal = view.reveal;
   const revealStep = useSteps([900, 2300, 3800, 5200], reveal?.card.key);
   const step = reveal ? revealStep : 0;
+  const settled = useSteps([2800], turn.photo) > 0;
+  const big = view.phase === "show" && !settled;
 
   const owner = reveal ? playerById(view, reveal.card.owner) : undefined;
   const cards = reveal ? view.timeline.filter((_, i) => i !== reveal.insertedAt) : view.timeline;
 
   return (
-    <Screen className="host host-turn">
+    <Screen className={`host host-turn ${big ? "big" : ""}`}>
       <Header
         view={view}
         left={

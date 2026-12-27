@@ -11,7 +11,7 @@ export const MAX_NAME_LENGTH = 16;
 export const MAX_PHOTO_BYTES = 1_500_000;
 export const MAX_AVATAR_BYTES = 200_000;
 
-export const SHOW_MS = 2_500;
+export const SHOW_MS = 4_000;
 export const turnMs = (index: number) => 10_000 + Math.round((index * 2_000) / 3);
 export const REVEAL_MS = 9_000;
 export const INTRO_MS = 6_500;
