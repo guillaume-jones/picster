@@ -1,6 +1,6 @@
 import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
-import { CODE_PATTERN, MAX_NAME_LENGTH, PLAYER_COLORS } from "../shared/game";
+import { CODE_ALPHABET, CODE_LENGTH, CODE_PATTERN, MAX_NAME_LENGTH, PLAYER_COLORS } from "../shared/game";
 import { createRoom, joinRoom, lastRoom, navigate, toJpeg, uploadAvatar, whoami } from "./api";
 import { Avatar, Button, Screen, Toast, Wordmark, useBackground } from "./ui";
 
@@ -11,22 +11,16 @@ export function Landing() {
   const [avatar, setAvatar] = useState<{ blob: Blob; url: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [resume, setResume] = useState<ReturnType<typeof lastRoom>>(null);
+  const [resume, setResume] = useState<string | null>(null);
 
   useEffect(() => {
     const last = lastRoom();
     if (last)
-      whoami(last.code).then(
+      whoami(last).then(
         () => setResume(last),
         () => {},
       );
   }, []);
-
-  useEffect(() => {
-    if (!error) return;
-    const timer = setTimeout(() => setError(null), 3500);
-    return () => clearTimeout(timer);
-  }, [error]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -44,7 +38,7 @@ export function Landing() {
     run(async () => {
       await joinRoom(code, name);
       if (avatar) await uploadAvatar(code, avatar.blob).catch(() => {});
-      navigate(`/play/${code}`);
+      navigate(`/${code}`);
     });
   };
 
@@ -82,8 +76,8 @@ export function Landing() {
       </p>
 
       {resume && (
-        <Button variant="mint" onClick={() => navigate(`/${resume.role === "host" ? "host" : "play"}/${resume.code}`)}>
-          Rejoin {resume.code} →
+        <Button variant="mint" onClick={() => navigate(`/${resume}`)}>
+          Rejoin {resume} →
         </Button>
       )}
 
@@ -92,11 +86,11 @@ export function Landing() {
           className="field code-field"
           placeholder="CODE"
           value={code}
-          maxLength={6}
+          maxLength={CODE_LENGTH}
           autoCapitalize="characters"
           autoComplete="off"
           spellCheck={false}
-          onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))}
+          onChange={(e) => setCode([...e.target.value.toUpperCase()].filter((c) => CODE_ALPHABET.includes(c)).join(""))}
           aria-label="Room code"
         />
         <input
@@ -119,10 +113,15 @@ export function Landing() {
       </form>
 
       <div className="divider">or</div>
-      <Button variant="ghost" className="host-link" disabled={busy} onClick={() => run(async () => navigate(`/host/${await createRoom()}`))}>
+      <Button
+        variant="ghost"
+        className="host-link"
+        disabled={busy}
+        onClick={() => run(async () => navigate(`/${await createRoom()}`))}
+      >
         Host on this screen
       </Button>
-      <Toast message={error} />
+      <Toast message={error} onDone={() => setError(null)} />
     </Screen>
   );
 }

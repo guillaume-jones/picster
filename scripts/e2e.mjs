@@ -15,7 +15,7 @@ async function client(name) {
     ws.onopen = () => resolve();
     ws.onerror = (e) => reject(new Error("ws error " + name));
   });
-  c.send = (msg) => c.ws.send(JSON.stringify(msg));
+  c.send = (msg) => c.ws.send(JSON.stringify({ ...msg, step: c.view.step }));
   return c;
 }
 const until = async (fn, label, ms = 15000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) assert(false, "timeout: " + label); await sleep(50); } };
@@ -39,10 +39,10 @@ for (const p of players) await p.connect(code);
 await until(() => host.view?.players.every((p) => p.connected), "all connected");
 assert(host.view.vipId === players[0].view.you.id, "first player is VIP");
 
-players[1].send({ type: "continue", phase: players[1].view.phase });
+players[1].send({ type: "continue" });
 await sleep(200);
 assert(players[1].errors.length === 1, "non-VIP can't start");
-players[0].send({ type: "continue", phase: players[0].view.phase });
+players[0].send({ type: "continue" });
 await until(() => host.view.phase === "upload", "upload phase");
 assert(host.view.perPlayer === 4, "3 players -> 4 photos each");
 assert((await dup.req(`/rooms/${code}/join`, { method: "POST", body: JSON.stringify({ name: "Late" }) })).status === 403, "room locked after start");
@@ -66,14 +66,14 @@ while (host.view.phase === "turn") {
   assert((await players[0].req(url.replace("/picster/api", ""))).status === 200, `turn ${index}: current photo visible`);
   for (const p of players) {
     await until(() => p.view.turn?.index === index, "phone synced");
-    if (p.view.turn.mine) p.send({ type: "gift", turn: index, playerId: players.find((o) => o !== p).view.you.id });
-    else p.send({ type: "answer", turn: index, gap: Math.floor(Math.random() * (p.view.timeline.length + 1)), guess: players.find((o) => o !== p).view.you.id });
+    if (p.view.turn.mine) p.send({ type: "gift", playerId: players.find((o) => o !== p).view.you.id });
+    else p.send({ type: "answer", gap: Math.floor(Math.random() * (p.view.timeline.length + 1)), guess: players.find((o) => o !== p).view.you.id });
   }
   await until(() => host.view.phase === "reveal", "reveal after everyone answered");
   const owners = host.view.players.filter((p) => !host.view.reveal.results[p.id]);
   assert(owners.length === 1 && owners[0].id === host.view.reveal.card.owner, `turn ${index}: owner excluded from results`);
   turns++;
-  host.send({ type: "continue", phase: host.view.phase });
+  host.send({ type: "continue" });
   await until(() => host.view.phase !== "reveal", "next after reveal");
 }
 assert(turns === 12, "played 12 turns");
@@ -84,7 +84,7 @@ const total = host.view.players.reduce((s, p) => s + p.score, 0);
 console.log("scores", host.view.players.map((p) => `${p.name}:${p.score}`).join(" "));
 assert(total > 0, "points awarded");
 
-host.send({ type: "continue", phase: host.view.phase });
+host.send({ type: "continue" });
 await until(() => host.view.phase === "final-questions", "final questions");
 players[0].send({ type: "final-answer", question: 0, date: null });
 players[1].send({ type: "final-answer", question: 0, date: { y: 2015 } });
@@ -106,9 +106,9 @@ await until(() => host.view.phase === "final-reveal", "final reveal");
 const fs = host.view.final.reveal.scores;
 assert(fs[ann] === 500 && fs[bob] === 0 && fs[cy] === 167, `final scores ${JSON.stringify(fs)}`);
 
-host.send({ type: "continue", phase: host.view.phase });
+host.send({ type: "continue" });
 await until(() => host.view.phase === "podium", "podium");
-assert(host.view.credits.length === 12, "credits list photos");
+assert(host.view.timeline.filter((c) => c.photo).length === 12, "credits list photos");
 players[0].send({ type: "play-again" });
 await until(() => host.view.phase === "lobby", "play again -> lobby");
 assert(host.view.players.every((p) => p.score === 0 && p.uploaded === 0), "scores and photos reset");
@@ -121,7 +121,7 @@ await players[1].connect(code);
 await until(() => host.view.players.find((p) => p.name === "Bob").connected, "Bob reconnected");
 
 // quit flow
-host.send({ type: "continue", phase: host.view.phase });
+host.send({ type: "continue" });
 await until(() => host.view.phase === "upload", "upload again");
 for (const p of players) for (let k = 0; k < 4; k++) await p.req(`/rooms/${code}/photos?y=2015&m=${k + 1}`, { method: "POST", body: jpeg(k), headers: { "Content-Type": "image/jpeg" } });
 await until(() => host.view.phase === "turn", "turn again", 10000);

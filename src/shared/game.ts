@@ -1,8 +1,12 @@
+export const BASE = "/picster";
+export const API_BASE = `${BASE}/api`;
 export const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const CODE_LENGTH = 6;
-export const CODE_PATTERN = /^[A-HJ-NP-Z]{6}$/;
+export const CODE_PATTERN = new RegExp(`^[${CODE_ALPHABET}]{${CODE_LENGTH}}$`);
 export const MIN_PLAYERS = 3;
 export const MAX_PLAYERS = 16;
+export const MIN_ACTIVE_PLAYERS = 2;
+export const MIN_PHOTOS = 2;
 export const MAX_NAME_LENGTH = 16;
 export const MAX_PHOTO_BYTES = 1_500_000;
 export const MAX_AVATAR_BYTES = 200_000;
@@ -16,10 +20,14 @@ export const GIFT_POINTS = 5;
 export const FINAL_POINTS = 500;
 export const SPEED_BONUS = 0.1;
 
-export const photosPerPlayer = (players: number) =>
-  players === 3 ? 4 : Math.max(1, Math.floor(18 / players));
-export const orderMs = (players: number) =>
-  Math.max(60, 30 + 5 * players) * 1000;
+export const randomToken = (bytes: number) =>
+  btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(bytes))))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+
+export const photosPerPlayer = (players: number) => (players === 3 ? 4 : Math.max(1, Math.floor(18 / players)));
+export const orderMs = (players: number) => Math.max(60, 30 + 5 * players) * 1000;
 export const speedMultiplier = (remainingMs: number) =>
   1 + SPEED_BONUS * Math.min(1, Math.max(0, remainingMs / TURN_MS));
 
@@ -63,22 +71,8 @@ export interface YM {
   m?: number;
 }
 
-export const MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
-export const formatYM = (d: YM) =>
-  d.m ? `${MONTHS[d.m - 1]} ${d.y}` : `${d.y}`;
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const formatYM = (d: YM) => (d.m ? `${MONTHS[d.m - 1]} ${d.y}` : `${d.y}`);
 
 export const isValidYM = (d: unknown, monthRequired: boolean): d is YM => {
   if (!d || typeof d !== "object") return false;
@@ -98,10 +92,7 @@ export const compareYM = (a: YM, b: YM) => {
 export const isCorrectGap = (timeline: YM[], gap: number, date: YM) => {
   const left = timeline[gap - 1];
   const right = timeline[gap];
-  return (
-    (!left || compareYM(left, date) <= 0) &&
-    (!right || compareYM(date, right) <= 0)
-  );
+  return (!left || compareYM(left, date) <= 0) && (!right || compareYM(date, right) <= 0);
 };
 
 export const orderScore = (order: string[], dates: Record<string, YM>) => {
@@ -111,8 +102,7 @@ export const orderScore = (order: string[], dates: Record<string, YM>) => {
   const placed = order.filter((id) => Object.hasOwn(dates, id));
   let correct = 0;
   for (let i = 0; i < placed.length; i++)
-    for (let j = i + 1; j < placed.length; j++)
-      if (compareYM(dates[placed[i]], dates[placed[j]]) <= 0) correct++;
+    for (let j = i + 1; j < placed.length; j++) if (compareYM(dates[placed[i]], dates[placed[j]]) <= 0) correct++;
   return Math.round((FINAL_POINTS * correct) / totalPairs);
 };
 
@@ -156,12 +146,14 @@ export interface TurnResult {
 export interface View {
   code: string;
   phase: Phase;
-  you: { kind: "host" } | { kind: "player"; id: string; vip: boolean };
+  step: number;
+  you: { kind: "host" } | { kind: "player"; id: string };
   vipId: string | null;
   players: PlayerView[];
   perPlayer: number;
   now: number;
   deadline: number | null;
+  duration: number;
   previousScores: Record<string, number>;
   timeline: CardView[];
   myPhotos: { id: string; url: string; date: YM }[];
@@ -178,11 +170,11 @@ export interface View {
     card: CardView;
     insertedAt: number;
     results: Record<string, TurnResult>;
-    uploaderPoints: number;
+    gained: Record<string, number>;
     gift: string | null;
   } | null;
   final: {
-    questions: string[];
+    question: string | null;
     myAnswers: (YM | "skip")[];
     progress: Record<string, number>;
     chosen: { question: string; players: string[] } | null;
@@ -193,20 +185,17 @@ export interface View {
       scores: Record<string, number>;
     } | null;
   } | null;
-  credits: CardView[];
 }
 
 export type ClientMessage =
-  | { type: "continue"; phase: Phase }
+  | { type: "continue" }
   | { type: "kick"; playerId: string }
-  | { type: "answer"; turn: number; gap: number; guess: string | null }
-  | { type: "gift"; turn: number; playerId: string }
+  | { type: "answer"; gap: number; guess: string | null }
+  | { type: "gift"; playerId: string }
   | { type: "final-answer"; question: number; date: YM | null }
   | { type: "order"; order: string[]; lock: boolean }
   | { type: "play-again" }
   | { type: "quit" };
 
 export type ServerMessage =
-  | { type: "state"; view: View }
-  | { type: "error"; message: string }
-  | { type: "gone"; reason: "kicked" | "closed" };
+  { type: "state"; view: View } | { type: "error"; message: string } | { type: "gone"; reason: "kicked" | "closed" };

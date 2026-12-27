@@ -1,81 +1,59 @@
 import { AnimatePresence, motion } from "motion/react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { GIFT_POINTS, MIN_PLAYERS, TURN_MS, formatYM, isValidYM, orderMs, type PlayerView, type YM } from "../shared/game";
-import { deletePhoto, navigate, readPhotoDate, toJpeg, uploadAvatar, uploadPhoto } from "./api";
+import { GIFT_POINTS, MIN_PHOTOS, MIN_PLAYERS, formatYM, isValidYM, type PlayerView, type YM } from "../shared/game";
+import { deletePhoto, readPhotoDate, toJpeg, uploadAvatar, uploadPhoto } from "./api";
 import {
   Avatar,
   Button,
   Confetti,
   DatePicker,
-  Gone,
   Leaderboard,
   PhotoCard,
   Screen,
   TimerBar,
-  Toast,
+  finalRevealDelay,
   playerById,
   rankPlayers,
   rotationFor,
   spring,
-  useBackground,
+  useSteps,
 } from "./ui";
-import { useRoom, type Room } from "./useRoom";
+import type { Room } from "./useRoom";
 
 type Props = { room: Room; me: PlayerView };
 
-export function Player({ code }: { code: string }) {
-  const room = useRoom(code);
-  const { view, gone, connected, error } = room;
-  useBackground(view?.phase ?? "home");
-
-  useEffect(() => {
-    if (view?.you.kind === "host") navigate(`/host/${code}`, true);
-  }, [view?.you.kind, code]);
-
-  if (gone) return <Gone reason={gone} />;
-  if (!view || view.you.kind !== "player") return null;
-  const me = playerById(view, view.you.id);
+export function PlayerScreens({ room }: { room: Room }) {
+  const { view } = room;
+  const me = view.you.kind === "player" ? playerById(view, view.you.id) : undefined;
   if (!me) return null;
-  const props = { room: room as Room, me };
+  const props = { room, me };
   const turn = view.turn;
-  const screen =
-    view.phase === "turn" && turn
-      ? turn.myAnswer || turn.myGift
-        ? "locked"
-        : `place-${turn.index}`
-      : view.phase === "reveal"
-        ? `reveal-${turn?.index}`
-        : view.phase;
+  const locked = !!(turn?.myAnswer || turn?.myGift);
 
   return (
-    <>
-      <AnimatePresence mode="wait">
-        <Fragment key={screen}>
-          {view.phase === "lobby" && <PhoneLobby {...props} />}
-          {view.phase === "upload" && <PhoneUpload {...props} />}
-          {view.phase === "intro" && <LookUp me={me} text="Eyes on the big screen!" />}
-          {screen === "locked" && <LockedIn {...props} />}
-          {screen.startsWith("place-") && <Place {...props} />}
-          {view.phase === "reveal" && <PhoneResult {...props} />}
-          {view.phase === "leaderboard" && <PhoneStandings {...props} />}
-          {view.phase === "final-questions" && <FinalQuestion {...props} />}
-          {view.phase === "final-order" && <OrderPlayers {...props} />}
-          {view.phase === "final-reveal" && <FinalResult {...props} />}
-          {view.phase === "podium" && <PhonePodium {...props} />}
-        </Fragment>
-      </AnimatePresence>
-      {!connected && <div className="offline">Reconnecting…</div>}
-      <Toast message={error} />
-    </>
+    <AnimatePresence mode="wait">
+      <Fragment key={`${view.phase}-${turn?.index}-${locked}`}>
+        {view.phase === "lobby" && <PhoneLobby {...props} />}
+        {view.phase === "upload" && <PhoneUpload {...props} />}
+        {view.phase === "intro" && <LookUp me={me} text="Eyes on the big screen!" />}
+        {view.phase === "turn" && (locked ? <LockedIn {...props} /> : <Place {...props} />)}
+        {view.phase === "reveal" && <PhoneResult {...props} />}
+        {view.phase === "leaderboard" && <PhoneStandings {...props} />}
+        {view.phase === "final-questions" && <FinalQuestion {...props} />}
+        {view.phase === "final-order" && <OrderPlayers {...props} />}
+        {view.phase === "final-reveal" && <FinalResult {...props} />}
+        {view.phase === "podium" && <PhonePodium {...props} />}
+      </Fragment>
+    </AnimatePresence>
   );
 }
 
-const isVip = (room: Room) => room.view.you.kind === "player" && room.view.you.vip;
+const isVip = (room: Room) => room.view.you.kind === "player" && room.view.vipId === room.view.you.id;
 
 function VipButton({ room, children, disabled }: { room: Room; children: ReactNode; disabled?: boolean }) {
   if (!isVip(room)) return null;
   return (
-    <Button className="btn-block" disabled={disabled} onClick={() => room.send({ type: "continue", phase: room.view.phase })}>
+    <Button className="btn-block" disabled={disabled} onClick={() => room.send({ type: "continue" })}>
       {children}
     </Button>
   );
@@ -151,21 +129,19 @@ function PhoneUpload({ room, me }: Props) {
   const pick = async (files: FileList | null) => {
     const chosen = [...(files ?? [])].slice(0, Math.max(0, remaining));
     setProcessing((n) => n + chosen.length);
-    await Promise.all(
-      chosen.map(async (file) => {
-        try {
-          const [date, blob] = await Promise.all([readPhotoDate(file), toJpeg(file, 1600)]);
-          setPending((list) => [
-            ...list,
-            { key: crypto.randomUUID(), blob, url: URL.createObjectURL(blob), date: date ?? {}, found: !!date },
-          ]);
-        } catch {
-          setError("Couldn't read one of those photos");
-        } finally {
-          setProcessing((n) => n - 1);
-        }
-      }),
-    );
+    for (const file of chosen) {
+      try {
+        const [date, blob] = await Promise.all([readPhotoDate(file), toJpeg(file, 1200)]);
+        setPending((list) => [
+          ...list,
+          { key: crypto.randomUUID(), blob, url: URL.createObjectURL(blob), date: date ?? {}, found: !!date },
+        ]);
+      } catch {
+        setError("Couldn't read one of those photos");
+      } finally {
+        setProcessing((n) => n - 1);
+      }
+    }
   };
 
   const sendAll = async () => {
@@ -284,7 +260,7 @@ function PhoneUpload({ room, me }: Props) {
           </Button>
         )}
         {done && waitingOn > 0 && (
-          <VipButton room={room} disabled={view.players.reduce((n, p) => n + p.uploaded, 0) < 2}>
+          <VipButton room={room} disabled={view.players.reduce((n, p) => n + p.uploaded, 0) < MIN_PHOTOS}>
             Start without them
           </VipButton>
         )}
@@ -296,7 +272,7 @@ function PhoneUpload({ room, me }: Props) {
 const LOCKED_LINES = ["Locked in. Poker face.", "Bold choice.", "Sealed. No take-backs.", "Locked in. Act natural."];
 
 function LockedIn({ room, me }: Props) {
-  const { view, serverNow } = room;
+  const { view } = room;
   const turn = view.turn!;
   const guess = playerById(view, turn.myAnswer?.guess ?? null);
   const gift = playerById(view, turn.myGift);
@@ -316,7 +292,7 @@ function LockedIn({ room, me }: Props) {
       {where && <p className="big">{where}</p>}
       <p className="muted">
         {gift
-          ? `${gift.name} gets your 5 points`
+          ? `${gift.name} gets your ${GIFT_POINTS} points`
           : guess
             ? `You think ${guess.name} took it`
             : "No uploader guess this time"}
@@ -324,13 +300,13 @@ function LockedIn({ room, me }: Props) {
       <p className="muted">
         {turn.answered.length}/{view.players.length} locked in
       </p>
-      <TimerBar deadline={view.deadline} total={TURN_MS} serverNow={serverNow} />
+      <TimerBar room={room} />
     </LookUp>
   );
 }
 
 function Place({ room, me }: Props) {
-  const { view, send, serverNow } = room;
+  const { view, send } = room;
   const turn = view.turn!;
   const cards = view.timeline;
   const [gap, setGap] = useState<number | null>(null);
@@ -363,7 +339,7 @@ function Place({ room, me }: Props) {
             </span>
           </div>
         </div>
-        <TimerBar deadline={view.deadline} total={TURN_MS} serverNow={serverNow} />
+        <TimerBar room={room} />
       </div>
 
       <div className="timeline-end">↑ Earlier</div>
@@ -373,6 +349,7 @@ function Place({ room, me }: Props) {
             <motion.button
               ref={g === Math.floor(cards.length / 2) ? middle : undefined}
               layout
+              layoutDependency={gap}
               transition={spring}
               className={`slot ${gap === g ? "selected" : ""}`}
               onClick={() => setGap(g)}
@@ -388,8 +365,12 @@ function Place({ room, me }: Props) {
               )}
             </motion.button>
             {cards[g] && (
-              <motion.div layout transition={spring} className="phone-card">
-                {cards[g].photo ? <img src={cards[g].photo!} alt="" /> : <div className="thumb-start">start</div>}
+              <motion.div layout layoutDependency={gap} transition={spring} className="phone-card">
+                {cards[g].photo ? (
+                  <img src={cards[g].photo!} alt="" loading="lazy" decoding="async" />
+                ) : (
+                  <div className="thumb-start">start</div>
+                )}
                 <span className="phone-date">{formatYM(cards[g].date)}</span>
               </motion.div>
             )}
@@ -400,7 +381,7 @@ function Place({ room, me }: Props) {
 
       <div className="sticky-bottom">
         <b>
-          {turn.mine ? "Give 5 points to someone" : "Who took it?"}{" "}
+          {turn.mine ? `Give ${GIFT_POINTS} points to someone` : "Who took it?"}{" "}
           <span className="muted">{turn.mine ? "Anyone you like" : "Bonus, optional"}</span>
         </b>
         <div className="chips">
@@ -419,7 +400,7 @@ function Place({ room, me }: Props) {
           <Button
             className="btn-block"
             disabled={!guess}
-            onClick={() => guess && send({ type: "gift", turn: turn.index, playerId: guess })}
+            onClick={() => guess && send({ type: "gift", playerId: guess })}
           >
             {guess ? "Lock it in" : "Pick someone first"}
           </Button>
@@ -427,7 +408,7 @@ function Place({ room, me }: Props) {
           <Button
             className="btn-block"
             disabled={gap === null}
-            onClick={() => gap !== null && send({ type: "answer", turn: turn.index, gap, guess })}
+            onClick={() => gap !== null && send({ type: "answer", gap, guess })}
           >
             {gap === null ? "Tap a spot first" : "Lock it in"}
           </Button>
@@ -489,11 +470,7 @@ function ResultSplash({ color, children }: { color: string; children: ReactNode 
 function PhoneResult({ room, me }: Props) {
   const { view } = room;
   const reveal = view.reveal;
-  const [step, setStep] = useState(0);
-  useEffect(() => {
-    const timers = [2300, 3800].map((ms, i) => setTimeout(() => setStep(i + 1), ms));
-    return () => timers.forEach(clearTimeout);
-  }, []);
+  const step = useSteps([2300, 3800]);
   if (!reveal) return null;
   if (step === 0) return <LookUp me={me} text="Eyes up!" />;
   const owner = playerById(view, reveal.card.owner);
@@ -508,13 +485,13 @@ function PhoneResult({ room, me }: Props) {
           {correct} {correct === 1 ? "person" : "people"} placed it right
         </p>
         <motion.span className="points" {...fadeIn}>
-          +{reveal.uploaderPoints}
+          +{reveal.gained[me.id]}
         </motion.span>
       </ResultSplash>
     );
   }
   const result = reveal.results[me.id];
-  const answered = result?.gap !== null && result?.gap !== undefined;
+  const answered = result?.gap != null;
   return (
     <ResultSplash color={result?.correct ? "var(--mint)" : answered ? "var(--tomato)" : "var(--lilac)"}>
       <Stamp>{result?.correct ? "Nailed it" : answered ? "Nope" : "Too slow"}</Stamp>
@@ -526,12 +503,12 @@ function PhoneResult({ room, me }: Props) {
       )}
       {reveal.gift === me.id && owner && step >= 2 && (
         <motion.p className="big" {...fadeIn}>
-          +5 gift from {owner.name}
+          +{GIFT_POINTS} gift from {owner.name}
         </motion.p>
       )}
       {step >= 2 && (
         <motion.span className="points" {...fadeIn}>
-          +{(result?.points ?? 0) + (reveal.gift === me.id ? GIFT_POINTS : 0)}
+          +{reveal.gained[me.id]}
         </motion.span>
       )}
     </ResultSplash>
@@ -562,7 +539,7 @@ function FinalQuestion({ room, me }: Props) {
   const { view, send } = room;
   const final = view.final!;
   const index = final.myAnswers.length;
-  const question = final.questions[index];
+  const question = final.question;
   const [date, setDate] = useState<Partial<YM>>({});
   const previous = final.myAnswers[index - 1];
 
@@ -612,13 +589,13 @@ function FinalQuestion({ room, me }: Props) {
 }
 
 function OrderPlayers({ room, me }: Props) {
-  const { view, send, serverNow } = room;
+  const { view, send } = room;
   const final = view.final!;
   const chosen = final.chosen!;
   const [order, setOrder] = useState<string[]>(final.myOrder);
   const latest = useRef(order);
   const locked = final.locked.includes(me.id);
-  const timer = <TimerBar deadline={view.deadline} total={orderMs(chosen.players.length)} serverNow={serverNow} />;
+  const timer = <TimerBar room={room} />;
 
   const toggle = (id: string) => {
     const next = latest.current.includes(id) ? latest.current.filter((o) => o !== id) : [...latest.current, id];
@@ -643,7 +620,14 @@ function OrderPlayers({ room, me }: Props) {
           {chosen.players.map((_, i) => {
             const p = playerById(view, order[i] ?? null);
             return p ? (
-              <Avatar key={p.id} player={p} size={32} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={spring} />
+              <Avatar
+                key={p.id}
+                player={p}
+                size={32}
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={spring}
+              />
             ) : (
               <span key={`empty-${i}`} className="order-empty" />
             );
@@ -693,7 +677,7 @@ function OrderPlayers({ room, me }: Props) {
 function FinalResult({ room, me }: Props) {
   const reveal = room.view.final?.reveal;
   const points = reveal?.scores[me.id] ?? 0;
-  const delay = 0.6 + Object.keys(reveal?.dates ?? {}).length * 0.45;
+  const delay = finalRevealDelay(Object.keys(reveal?.dates ?? {}).length);
   return (
     <Screen className="phone center">
       <p className="big muted">Look up for the real order!</p>
@@ -715,11 +699,7 @@ function FinalResult({ room, me }: Props) {
 function PhonePodium({ room, me }: Props) {
   const ranked = rankPlayers(room.view.players);
   const rank = ranked.findIndex((p) => p.id === me.id) + 1;
-  const [revealed, setRevealed] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setRevealed(true), 4000);
-    return () => clearTimeout(timer);
-  }, []);
+  const revealed = useSteps([4000]) > 0;
   return (
     <Screen className="phone center">
       {!revealed ? (

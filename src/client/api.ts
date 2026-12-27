@@ -1,11 +1,9 @@
-import exifr from "exifr/dist/lite.esm.mjs";
-import { MAX_AVATAR_BYTES, MAX_PHOTO_BYTES, type YM } from "../shared/game";
+import { API_BASE, BASE, MAX_AVATAR_BYTES, MAX_PHOTO_BYTES, type YM } from "../shared/game";
 
-export const API = "/picster/api";
 const LAST_ROOM = "picster:last-room";
 
 export const navigate = (path: string, replace = false) => {
-  history[replace ? "replaceState" : "pushState"](null, "", `/picster${path}`);
+  history[replace ? "replaceState" : "pushState"](null, "", `${BASE}${path}`);
   dispatchEvent(new PopStateEvent("popstate"));
 };
 
@@ -19,7 +17,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API}${path}`, { credentials: "same-origin", ...init });
+  const response = await fetch(`${API_BASE}${path}`, { credentials: "same-origin", ...init });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new ApiError(body.error ?? "Something went wrong", response.status);
   return body as T;
@@ -30,7 +28,7 @@ const ensureSession = () => request("/session", { method: "POST" });
 export async function createRoom() {
   await ensureSession();
   const { code } = await request<{ code: string }>("/rooms", { method: "POST" });
-  rememberRoom(code, "host");
+  localStorage.setItem(LAST_ROOM, code);
   return code;
 }
 
@@ -41,7 +39,7 @@ export async function joinRoom(code: string, name: string) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
   });
-  rememberRoom(code, "player");
+  localStorage.setItem(LAST_ROOM, code);
 }
 
 export const whoami = (code: string) => request<{ role: "host" | "player" }>(`/rooms/${code}/me`);
@@ -58,23 +56,14 @@ export const uploadPhoto = (code: string, jpeg: Blob, date: Required<YM>) =>
 
 export const deletePhoto = (code: string, id: string) => request(`/rooms/${code}/photos/${id}`, { method: "DELETE" });
 
-export function rememberRoom(code: string, role: "host" | "player") {
-  localStorage.setItem(LAST_ROOM, JSON.stringify({ code, role }));
-}
-
-export function lastRoom(): { code: string; role: "host" | "player" } | null {
-  try {
-    return JSON.parse(localStorage.getItem(LAST_ROOM) ?? "null");
-  } catch {
-    return null;
-  }
-}
+export const lastRoom = () => localStorage.getItem(LAST_ROOM);
 
 export const forgetRoom = () => localStorage.removeItem(LAST_ROOM);
 
 export async function readPhotoDate(file: File): Promise<Required<YM> | null> {
   const candidates: Date[] = [];
   try {
+    const { default: exifr } = await import("exifr/dist/lite.esm.mjs");
     const tags = await exifr.parse(file);
     for (const key of ["DateTimeOriginal", "CreateDate", "DateTimeDigitized", "ModifyDate"])
       if (tags?.[key] instanceof Date) candidates.push(tags[key]);

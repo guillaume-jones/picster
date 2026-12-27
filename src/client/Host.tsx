@@ -1,53 +1,43 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useMemo } from "react";
 import { renderSVG } from "uqr";
 import {
-  GIFT_POINTS,
+  BASE,
   MAX_PLAYERS,
+  MIN_PHOTOS,
   MIN_PLAYERS,
-  TURN_MS,
-  formatYM,
   compareYM,
-  orderMs,
+  formatYM,
   type CardView,
   type PlayerView,
   type View,
 } from "../shared/game";
-import { navigate } from "./api";
 import {
+  ACCENTS,
   Avatar,
   Button,
+  Confetti,
   CountUp,
-  Gone,
+  Credits,
   Leaderboard,
   PhotoCard,
   Screen,
   TimerBar,
-  Toast,
   Wordmark,
-  Confetti,
-  Credits,
+  finalRevealDelay,
   playerById,
   rankPlayers,
   rotationFor,
   softSpring,
   spring,
-  useBackground,
+  useSteps,
 } from "./ui";
-import { useRoom, type Room } from "./useRoom";
+import type { Room } from "./useRoom";
 
-export function Host({ code }: { code: string }) {
-  const room = useRoom(code);
-  const { view, gone, connected, error } = room;
-  useBackground(view?.phase ?? "home");
+const joinHost = `${location.host}${BASE}`;
 
-  useEffect(() => {
-    if (view?.you.kind === "player") navigate(`/play/${code}`, true);
-  }, [view?.you.kind, code]);
-
-  if (gone) return <Gone reason={gone} />;
-  if (!view) return null;
-  const r = room as Room;
+export function HostScreens({ room: r }: { room: Room }) {
+  const { view } = r;
   const stage =
     view.phase === "reveal"
       ? "turn"
@@ -56,20 +46,16 @@ export function Host({ code }: { code: string }) {
         : view.phase;
 
   return (
-    <>
-      <AnimatePresence mode="wait">
-        {stage === "lobby" && <HostLobby key="lobby" room={r} />}
-        {stage === "upload" && <HostUpload key="upload" room={r} />}
-        {stage === "intro" && <HostIntro key="intro" view={view} />}
-        {stage === "turn" && <HostTurn key="turn" room={r} />}
-        {stage === "leaderboard" && <HostLeaderboard key="leaderboard" room={r} />}
-        {stage === "final" && <HostFinal key="final" room={r} />}
-        {stage === "final-reveal" && <HostFinalReveal key="final-reveal" room={r} />}
-        {stage === "podium" && <HostPodium key="podium" room={r} />}
-      </AnimatePresence>
-      {!connected && <div className="offline">Reconnecting…</div>}
-      <Toast message={error} />
-    </>
+    <AnimatePresence mode="wait">
+      {stage === "lobby" && <HostLobby key="lobby" room={r} />}
+      {stage === "upload" && <HostUpload key="upload" room={r} />}
+      {stage === "intro" && <HostIntro key="intro" view={view} />}
+      {stage === "turn" && <HostTurn key="turn" room={r} />}
+      {stage === "leaderboard" && <HostLeaderboard key="leaderboard" room={r} />}
+      {stage === "final" && <HostFinal key="final" room={r} />}
+      {stage === "final-reveal" && <HostFinalReveal key="final-reveal" room={r} />}
+      {stage === "podium" && <HostPodium key="podium" room={r} />}
+    </AnimatePresence>
   );
 }
 
@@ -78,20 +64,19 @@ function Header({ view, left }: { view: View; left?: React.ReactNode }) {
     <header className="host-header">
       <span>{left}</span>
       <span>
-        guillaumejones.com/picster <span className="host-code">{view.code}</span>
+        {joinHost} <span className="host-code">{view.code}</span>
       </span>
     </header>
   );
 }
 
 function CodeTiles({ code }: { code: string }) {
-  const colors = ["var(--tomato)", "var(--sun)", "var(--mint)", "var(--sky)", "var(--pink)", "var(--lime)"];
   return (
     <div className="code-tiles" style={{ fontSize: "clamp(56px, 10vh, 110px)" }}>
       {[...code].map((letter, i) => (
         <motion.span
           key={i}
-          style={{ background: colors[i] }}
+          style={{ background: ACCENTS[i] }}
           initial={{ y: 80, opacity: 0, rotate: 0 }}
           animate={{ y: 0, opacity: 1, rotate: rotationFor(code + i, 6) }}
           transition={{ ...spring, delay: 0.2 + i * 0.07 }}
@@ -105,7 +90,7 @@ function CodeTiles({ code }: { code: string }) {
 
 function HostLobby({ room }: { room: Room }) {
   const { view, send } = room;
-  const joinUrl = `${location.origin}/picster/?code=${view.code}`;
+  const joinUrl = `${location.origin}${BASE}/?code=${view.code}`;
   const qr = useMemo(() => renderSVG(joinUrl, { border: 1, blackColor: "#1b1036", whiteColor: "#fff4dc" }), [joinUrl]);
   const enough = view.players.length >= MIN_PLAYERS;
   const size = view.players.length > 10 ? 72 : 96;
@@ -115,7 +100,7 @@ function HostLobby({ room }: { room: Room }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 26, justifyContent: "center" }}>
           <Wordmark size={96} />
           <p className="big">
-            Join at <b>guillaumejones.com/picster</b>
+            Join at <b>{joinHost}</b>
           </p>
           <CodeTiles code={view.code} />
           <div style={{ display: "flex", gap: 24, alignItems: "center" }}>
@@ -127,7 +112,7 @@ function HostLobby({ room }: { room: Room }) {
               transition={{ ...spring, delay: 0.7 }}
             />
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <Button disabled={!enough} onClick={() => send({ type: "continue", phase: view.phase })} style={{ fontSize: 28 }}>
+              <Button disabled={!enough} onClick={() => send({ type: "continue" })} style={{ fontSize: 28 }}>
                 Everybody's in →
               </Button>
               <span className="muted">
@@ -196,12 +181,7 @@ function HostUpload({ room }: { room: Room }) {
               animate={done ? { y: [0, -30, 0], opacity: 1, scale: 1.08 } : { y: 0, opacity: 1, scale: 1 }}
               transition={{ ...spring, delay: done ? 0 : i * 0.05 }}
             >
-              <Avatar
-                player={p}
-                size={view.players.length > 10 ? 72 : 96}
-                dim={!p.connected}
-                badge={done && "done"}
-              />
+              <Avatar player={p} size={view.players.length > 10 ? 72 : 96} dim={!p.connected} badge={done && "done"} />
               <span className="name">{p.name}</span>
               <div className="pips">
                 {Array.from({ length: view.perPlayer }, (_, j) => (
@@ -213,7 +193,7 @@ function HostUpload({ room }: { room: Room }) {
         })}
       </div>
       <div style={{ display: "flex", justifyContent: "center" }}>
-        <Button variant="ghost" disabled={total < 2} onClick={() => send({ type: "continue", phase: view.phase })}>
+        <Button variant="ghost" disabled={total < MIN_PHOTOS} onClick={() => send({ type: "continue" })}>
           Start with the photos we have
         </Button>
       </div>
@@ -228,7 +208,7 @@ function HostIntro({ view }: { view: View }) {
       <motion.div
         style={{ position: "absolute", inset: 0 }}
         animate={{ rotate: 90 }}
-        transition={{ duration: 6.5, ease: "easeInOut" }}
+        transition={{ duration: view.duration / 1000, ease: "easeInOut" }}
       >
         {view.players.map((p, i) => {
           const angle = (i / view.players.length) * Math.PI * 2 - Math.PI / 2;
@@ -263,17 +243,11 @@ function HostIntro({ view }: { view: View }) {
 }
 
 function HostTurn({ room }: { room: Room }) {
-  const { view, serverNow } = room;
+  const { view } = room;
   const turn = view.turn!;
   const reveal = view.reveal;
-  const [step, setStep] = useState(0);
-
-  useEffect(() => {
-    setStep(0);
-    if (!reveal) return;
-    const timers = [900, 2300, 3800, 5200].map((ms, i) => setTimeout(() => setStep(i + 1), ms));
-    return () => timers.forEach(clearTimeout);
-  }, [reveal?.card.key]);
+  const revealStep = useSteps([900, 2300, 3800, 5200], reveal?.card.key);
+  const step = reveal ? revealStep : 0;
 
   const owner = reveal ? playerById(view, reveal.card.owner) : undefined;
   const cards = reveal ? view.timeline.filter((_, i) => i !== reveal.insertedAt) : view.timeline;
@@ -325,7 +299,7 @@ function HostTurn({ room }: { room: Room }) {
           </AnimatePresence>
           {!reveal && (
             <div style={{ width: "60%" }}>
-              <TimerBar deadline={view.deadline} total={TURN_MS} serverNow={serverNow} big />
+              <TimerBar room={room} big />
             </div>
           )}
         </div>
@@ -347,7 +321,7 @@ function SidePanel({ view, step }: { view: View; step: number }) {
       {ranked.map((p) => {
         const result = reveal?.results[p.id];
         const isOwner = reveal?.card.owner === p.id;
-        const gained = (isOwner ? reveal!.uploaderPoints : (result?.points ?? 0)) + (reveal?.gift === p.id ? GIFT_POINTS : 0);
+        const gained = reveal?.gained[p.id] ?? 0;
         const answered = turn.answered.includes(p.id);
         return (
           <motion.div key={p.id} className="side-player" layout transition={softSpring}>
@@ -448,7 +422,11 @@ function HostTimeline({ view, cards, step }: { view: View; cards: CardView[]; st
                     caption={step >= 3 ? playerById(view, reveal.card.owner)?.name : undefined}
                     showDate={step >= 2}
                     width={width}
-                    animate={{ y: step < 4 ? -18 : 0, scale: step < 4 ? 1.12 : 1, rotate: rotationFor(reveal.card.key, 3) }}
+                    animate={{
+                      y: step < 4 ? -18 : 0,
+                      scale: step < 4 ? 1.12 : 1,
+                      rotate: rotationFor(reveal.card.key, 3),
+                    }}
                     transition={softSpring}
                   />
                 )}
@@ -485,7 +463,7 @@ function HostLeaderboard({ room }: { room: Room }) {
         Halftime standings
       </motion.h2>
       <Leaderboard view={view} />
-      <Button onClick={() => send({ type: "continue", phase: view.phase })} style={{ fontSize: 26 }}>
+      <Button onClick={() => send({ type: "continue" })} style={{ fontSize: 26 }}>
         On to the final round →
       </Button>
     </Screen>
@@ -493,7 +471,7 @@ function HostLeaderboard({ room }: { room: Room }) {
 }
 
 function HostFinal({ room }: { room: Room }) {
-  const { view, send, serverNow } = room;
+  const { view, send } = room;
   const final = view.final!;
   const ordering = view.phase === "final-order" && final.chosen;
   return (
@@ -545,11 +523,7 @@ function HostFinal({ room }: { room: Room }) {
                 })}
               </div>
               <div style={{ width: "50%" }}>
-                <TimerBar
-                  deadline={view.deadline}
-                  total={orderMs(final.chosen!.players.length)}
-                  serverNow={serverNow}
-                />
+                <TimerBar room={room} />
               </div>
             </motion.div>
           ) : (
@@ -587,7 +561,7 @@ function HostFinal({ room }: { room: Room }) {
                   </motion.div>
                 ))}
               </div>
-              <Button variant="ghost" onClick={() => send({ type: "continue", phase: view.phase })}>
+              <Button variant="ghost" onClick={() => send({ type: "continue" })}>
                 Stop waiting, pick a question
               </Button>
             </motion.div>
@@ -604,7 +578,7 @@ function HostFinalReveal({ room }: { room: Room }) {
   const reveal = final.reveal!;
   const ordered = Object.entries(reveal.dates).sort(([, a], [, b]) => compareYM(a, b));
   const scored = rankPlayers(view.players, reveal.scores);
-  const scoresDelay = 0.6 + ordered.length * 0.45;
+  const scoresDelay = finalRevealDelay(ordered.length);
   const crowded = ordered.length > 8;
   return (
     <Screen className="host center">
@@ -618,7 +592,7 @@ function HostFinalReveal({ room }: { room: Room }) {
               className="lobby-player"
               initial={{ y: -300, rotate: -30, opacity: 0 }}
               animate={{ y: 0, rotate: rotationFor(id, 5), opacity: 1 }}
-              transition={{ ...spring, delay: 0.6 + i * 0.45 }}
+              transition={{ ...spring, delay: finalRevealDelay(i) }}
             >
               <Avatar player={p} size={crowded ? 56 : 90} />
               <span className="name">{p.name}</span>
@@ -648,7 +622,7 @@ function HostFinalReveal({ room }: { room: Room }) {
         ))}
       </motion.div>
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: scoresDelay + 0.8 }}>
-        <Button onClick={() => send({ type: "continue", phase: view.phase })} style={{ fontSize: 28 }}>
+        <Button onClick={() => send({ type: "continue" })} style={{ fontSize: 28 }}>
           Crown the winners ♛
         </Button>
       </motion.div>
@@ -664,14 +638,10 @@ function HostPodium({ room }: { room: Room }) {
   const delays = [2.2, 3.8, 0.6];
   const colors = ["var(--sky)", "var(--sun)", "var(--pink)"];
   const avatarSize = Math.min(140, innerHeight * 0.15);
-  const [crowned, setCrowned] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setCrowned(true), (delays[1] + 0.6) * 1000);
-    return () => clearTimeout(timer);
-  }, []);
+  const crowned = useSteps([(delays[1] + 0.6) * 1000]) > 0;
   return (
     <Screen className="host" style={{ position: "relative" }}>
-      <Credits cards={view.credits} players={view.players} delay={6} />
+      <Credits cards={view.timeline.filter((c) => c.photo)} players={view.players} delay={6} />
       <Confetti delay={4} />
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10, zIndex: 2 }}>
         <motion.h2

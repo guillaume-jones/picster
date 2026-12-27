@@ -1,5 +1,14 @@
 import type { Room } from "./room";
-import { CODE_ALPHABET, CODE_LENGTH, CODE_PATTERN, MAX_AVATAR_BYTES, MAX_PHOTO_BYTES } from "../shared/game";
+import {
+  API_BASE,
+  BASE,
+  CODE_ALPHABET,
+  CODE_LENGTH,
+  CODE_PATTERN,
+  MAX_AVATAR_BYTES,
+  MAX_PHOTO_BYTES,
+  randomToken,
+} from "../shared/game";
 
 export { Room } from "./room";
 
@@ -9,7 +18,7 @@ const COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
 const json = (body: unknown, status = 200, headers: HeadersInit = {}) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
 const error = (message: string, status: number) => json({ error: message }, status);
-const reply = (result: object & ({ error: string; status: number } | {})) =>
+const reply = (result: { error: string; status: number } | { ok: true } | { id: string }) =>
   "error" in result ? error(result.error, result.status) : json(result);
 
 const readCookie = (request: Request) =>
@@ -19,12 +28,6 @@ const readCookie = (request: Request) =>
     .find((c) => c.startsWith(`${COOKIE}=`))
     ?.slice(COOKIE.length + 1)
     .match(/^[A-Za-z0-9_-]{43}$/)?.[0] ?? null;
-
-const randomToken = () =>
-  btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
 
 const randomCode = () =>
   Array.from(crypto.getRandomValues(new Uint32Array(CODE_LENGTH)), (n) => CODE_ALPHABET[n % CODE_ALPHABET.length]).join(
@@ -42,7 +45,7 @@ const readJpeg = async (request: Request, maxBytes: number) => {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const path = url.pathname.replace(/^\/picster\/api/, "");
+    const path = url.pathname.slice(API_BASE.length);
     const ip = request.headers.get("CF-Connecting-IP") ?? "local";
     const isWebSocket = request.headers.get("Upgrade") === "websocket";
 
@@ -52,7 +55,7 @@ export default {
     if (path === "/session" && request.method === "POST") {
       if (readCookie(request)) return json({ ok: true });
       return json({ ok: true }, 200, {
-        "Set-Cookie": `${COOKIE}=${randomToken()}; Path=/picster; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Strict`,
+        "Set-Cookie": `${COOKIE}=${randomToken(32)}; Path=${BASE}; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Strict`,
       });
     }
 
@@ -69,7 +72,7 @@ export default {
       return error("Could not create room", 500);
     }
 
-    const match = path.match(/^\/rooms\/([A-Z]{6})(\/.*)?$/);
+    const match = path.match(/^\/rooms\/([^/]+)(\/.*)?$/);
     if (!match || !CODE_PATTERN.test(match[1])) return error("Not found", 404);
     const [, code, rest = ""] = match;
     const room = rooms.getByName(code);

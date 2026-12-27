@@ -1,6 +1,7 @@
-import { AnimatePresence, motion, type HTMLMotionProps } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { AnimatePresence, animate, motion, type HTMLMotionProps } from "motion/react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate } from "./api";
+import type { Gone as GoneReason, Room } from "./useRoom";
 import { formatYM, MONTHS, type CardView, type Phase, type PlayerView, type View, type YM } from "../shared/game";
 
 export const spring = { type: "spring", stiffness: 380, damping: 26 } as const;
@@ -27,15 +28,27 @@ export function useBackground(phase: Phase | "home") {
   }, [phase]);
 }
 
-export function useNow(active = true, interval = 100) {
-  const [now, setNow] = useState(Date.now());
+export const ACCENTS = [
+  "var(--tomato)",
+  "var(--sun)",
+  "var(--mint)",
+  "var(--sky)",
+  "var(--pink)",
+  "var(--lilac)",
+  "var(--lime)",
+];
+
+export function useSteps(times: number[], key?: unknown) {
+  const [step, setStep] = useState(0);
   useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setNow(Date.now()), interval);
-    return () => clearInterval(timer);
-  }, [active, interval]);
-  return now;
+    setStep(0);
+    const timers = times.map((ms, i) => setTimeout(() => setStep(i + 1), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [key]);
+  return step;
 }
+
+export const finalRevealDelay = (count: number) => 0.6 + count * 0.45;
 
 export const rotationFor = (key: string, range = 4) => {
   let hash = 0;
@@ -47,7 +60,7 @@ export const playerById = (view: View, id: string | null) => view.players.find((
 
 const AVATAR_SHAPES = ["50%", "32%", "58% 42% 55% 45% / 48% 55% 45% 52%", "50% 50% 50% 14%"];
 
-export type Badge = "vip" | "done" | "wrong" | "spotted" | "uploader";
+type Badge = "vip" | "done" | "wrong" | "spotted" | "uploader";
 const BADGES: Record<Badge, { glyph: string; color: string }> = {
   vip: { glyph: "♛", color: "var(--sun)" },
   done: { glyph: "✓", color: "var(--mint)" },
@@ -101,7 +114,7 @@ export function Button({
   variant = "sun",
   className = "",
   ...props
-}: { variant?: string } & HTMLMotionProps<"button">) {
+}: { variant?: "sun" | "mint" | "ghost" } & HTMLMotionProps<"button">) {
   return (
     <motion.button
       whileTap={{ scale: 0.94 }}
@@ -112,20 +125,16 @@ export function Button({
   );
 }
 
-export function TimerBar({
-  deadline,
-  total,
-  serverNow,
-  big = false,
-}: {
-  deadline: number | null;
-  total: number;
-  serverNow: () => number;
-  big?: boolean;
-}) {
-  useNow(!!deadline, 50);
-  const remaining = deadline ? Math.max(0, deadline - serverNow()) : 0;
-  const fraction = Math.min(1, remaining / total);
+export function TimerBar({ room, big = false }: { room: Room; big?: boolean }) {
+  const { deadline, duration } = room.view;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!deadline) return;
+    const timer = setInterval(() => tick((n) => n + 1), 250);
+    return () => clearInterval(timer);
+  }, [deadline]);
+  const remaining = deadline ? Math.max(0, deadline - room.serverNow()) : 0;
+  const fraction = duration ? Math.min(1, remaining / duration) : 0;
   const seconds = Math.ceil(remaining / 1000);
   const hurry = remaining > 0 && seconds <= 5;
   return (
@@ -134,9 +143,13 @@ export function TimerBar({
       animate={hurry ? { x: [0, -4, 4, -2, 0], rotate: [0, -1, 1, 0] } : { x: 0, rotate: 0 }}
       transition={hurry ? { repeat: Infinity, duration: 0.5 } : spring}
     >
-      <div
+      <motion.div
+        key={deadline}
         className="timer-fill"
-        style={{ transform: `scaleX(${fraction})`, background: fraction < 0.25 ? "var(--tomato)" : "var(--sun)" }}
+        style={{ background: fraction < 0.25 ? "var(--tomato)" : "var(--sun)" }}
+        initial={{ scaleX: fraction }}
+        animate={{ scaleX: 0 }}
+        transition={{ duration: remaining / 1000, ease: "linear" }}
       />
       <span className="timer-label">
         {seconds >= 60 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : seconds}
@@ -221,7 +234,12 @@ export function DatePicker({
   );
 }
 
-export function Toast({ message }: { message: string | null }) {
+export function Toast({ message, onDone }: { message: string | null; onDone: () => void }) {
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(onDone, 3500);
+    return () => clearTimeout(timer);
+  }, [message]);
   return (
     <AnimatePresence>
       {message && (
@@ -240,21 +258,12 @@ export function Toast({ message }: { message: string | null }) {
 }
 
 export function Wordmark({ size = 64, delay = 0 }: { size?: number; delay?: number }) {
-  const colors = [
-    "var(--tomato)",
-    "var(--sun)",
-    "var(--mint)",
-    "var(--sky)",
-    "var(--pink)",
-    "var(--lilac)",
-    "var(--lime)",
-  ];
   return (
     <h1 className="wordmark" style={{ fontSize: size }} aria-label="Picster">
       {[..."PICSTER"].map((letter, i) => (
         <motion.span
           key={i}
-          style={{ color: colors[i], display: "inline-block" }}
+          style={{ color: ACCENTS[i], display: "inline-block" }}
           initial={{ y: -size * 2, rotate: rotationFor(letter + i, 30), opacity: 0 }}
           animate={{ y: 0, rotate: rotationFor(letter + i, 8), opacity: 1 }}
           transition={{ ...spring, delay: delay + i * 0.06 }}
@@ -284,38 +293,22 @@ export function Screen({ children, className = "", ...props }: HTMLMotionProps<"
 export const rankPlayers = (players: PlayerView[], scores?: Record<string, number>) =>
   [...players].sort((a, b) => (scores?.[b.id] ?? b.score) - (scores?.[a.id] ?? a.score));
 
-export function CountUp({
-  from,
-  to,
-  duration = 1.2,
-  delay = 0,
-}: {
-  from: number;
-  to: number;
-  duration?: number;
-  delay?: number;
-}) {
-  const [value, setValue] = useState(from);
+export function CountUp({ from, to, delay = 0 }: { from: number; to: number; delay?: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    let frame = 0;
-    const start = performance.now() + delay * 1000;
-    const tick = (t: number) => {
-      const progress = Math.min(1, Math.max(0, (t - start) / (duration * 1000)));
-      setValue(Math.round(from + (to - from) * (1 - (1 - progress) ** 3)));
-      if (progress < 1) frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [from, to, duration, delay]);
-  return <>{value}</>;
+    const controls = animate(from, to, {
+      duration: 1.2,
+      delay,
+      ease: "easeOut",
+      onUpdate: (v) => ref.current && (ref.current.textContent = String(Math.round(v))),
+    });
+    return () => controls.stop();
+  }, [from, to, delay]);
+  return <span ref={ref}>{from}</span>;
 }
 
 export function Leaderboard({ view, compact = false, me }: { view: View; compact?: boolean; me?: string }) {
-  const [settled, setSettled] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(true), 900);
-    return () => clearTimeout(timer);
-  }, []);
+  const settled = useSteps([900]) > 0;
   const previous = view.previousScores;
   const ranked = settled ? rankPlayers(view.players) : rankPlayers(view.players, previous);
   const top = Math.max(1, ...view.players.map((p) => p.score));
@@ -338,8 +331,8 @@ export function Leaderboard({ view, compact = false, me }: { view: View; compact
             <motion.div
               className="bar"
               style={{ background: p.color }}
-              initial={{ width: `${((previous[p.id] ?? 0) / top) * 100}%` }}
-              animate={{ width: `${(p.score / top) * 100}%` }}
+              initial={{ scaleX: (previous[p.id] ?? 0) / top }}
+              animate={{ scaleX: p.score / top }}
               transition={{ ...softSpring, delay: 0.3 }}
             />
           </div>
@@ -352,7 +345,7 @@ export function Leaderboard({ view, compact = false, me }: { view: View; compact
   );
 }
 
-export function Gone({ reason }: { reason: "kicked" | "closed" | "missing" }) {
+export function Gone({ reason }: { reason: GoneReason }) {
   useBackground("home");
   const message = {
     kicked: "You were removed from the room",
@@ -368,14 +361,12 @@ export function Gone({ reason }: { reason: "kicked" | "closed" | "missing" }) {
   );
 }
 
-const CONFETTI_COLORS = ["var(--tomato)", "var(--sun)", "var(--mint)", "var(--sky)", "var(--pink)", "var(--lime)"];
-
 export function Confetti({ delay = 0, count = 60 }: { delay?: number; count?: number }) {
   const pieces = useMemo(
     () =>
       Array.from({ length: count }, (_, i) => ({
         left: Math.random() * 100,
-        color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+        color: ACCENTS[i % ACCENTS.length],
         duration: 2.5 + Math.random() * 2.5,
         delay: delay + Math.random() * 1.5,
         spin: (Math.random() - 0.5) * 1440,
@@ -415,9 +406,15 @@ export function Credits({ cards, players, delay = 0 }: { cards: CardView[]; play
           {column.map((card) => {
             const owner = players.find((p) => p.id === card.owner);
             return (
-              <div key={card.key} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, rotate: `${rotationFor(card.key, 6)}deg` }}>
-                <PhotoCard card={card} frame={owner?.color} width="min(16vw, 220px)" caption={owner?.name} className="tape" />
-              </div>
+              <PhotoCard
+                key={card.key}
+                card={card}
+                frame={owner?.color}
+                width="min(16vw, 220px)"
+                caption={owner?.name}
+                className="tape"
+                style={{ rotate: rotationFor(card.key, 6) }}
+              />
             );
           })}
         </div>

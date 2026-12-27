@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ClientMessage, ServerMessage, View } from "../shared/game";
-import { API, ApiError, forgetRoom, whoami } from "./api";
+import { API_BASE, type ClientMessage, type ServerMessage, type View } from "../shared/game";
+import { ApiError, forgetRoom, whoami } from "./api";
 
 export type Gone = "kicked" | "closed" | "missing";
 
@@ -14,6 +14,7 @@ export function useRoom(code: string) {
   const [error, setError] = useState<string | null>(null);
   const socket = useRef<WebSocket | null>(null);
   const clockOffset = useRef(0);
+  const step = useRef(0);
 
   useEffect(() => {
     let disposed = false;
@@ -36,7 +37,7 @@ export function useRoom(code: string) {
         return;
       clearTimeout(retryTimer);
       const ws = new WebSocket(
-        `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${API}/rooms/${code}/ws`,
+        `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${API_BASE}/rooms/${code}/ws`,
       );
       socket.current = ws;
       ws.onopen = () => {
@@ -50,6 +51,7 @@ export function useRoom(code: string) {
         const message = JSON.parse(data) as ServerMessage;
         if (message.type === "state") {
           clockOffset.current = message.view.now - Date.now();
+          step.current = message.view.step;
           setView(message.view);
         } else if (message.type === "error") setError(message.message);
         else end(message.reason);
@@ -103,14 +105,9 @@ export function useRoom(code: string) {
     };
   }, [code]);
 
-  useEffect(() => {
-    if (!error) return;
-    const timer = setTimeout(() => setError(null), 3500);
-    return () => clearTimeout(timer);
-  }, [error]);
-
   const send = useCallback((message: ClientMessage) => {
-    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
+    if (socket.current?.readyState === WebSocket.OPEN)
+      socket.current.send(JSON.stringify({ ...message, step: step.current }));
     else setError("Reconnecting… try again in a sec");
   }, []);
 

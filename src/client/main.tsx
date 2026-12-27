@@ -3,9 +3,27 @@ import "./styles.css";
 import { MotionConfig } from "motion/react";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Host } from "./Host";
+import { BASE, CODE_PATTERN } from "../shared/game";
+import { HostScreens } from "./Host";
 import { Landing } from "./Landing";
-import { Player } from "./Player";
+import { PlayerScreens } from "./Player";
+import { Gone, Toast, useBackground } from "./ui";
+import { useRoom, type Room } from "./useRoom";
+
+function RoomPage({ code }: { code: string }) {
+  const room = useRoom(code);
+  const { view, gone, connected, error, setError } = room;
+  useBackground(view?.phase ?? "home");
+  if (gone) return <Gone reason={gone} />;
+  if (!view) return null;
+  return (
+    <>
+      {view.you.kind === "host" ? <HostScreens room={room as Room} /> : <PlayerScreens room={room as Room} />}
+      {!connected && <div className="offline">Reconnecting…</div>}
+      <Toast message={error} onDone={() => setError(null)} />
+    </>
+  );
+}
 
 function App() {
   const [path, setPath] = useState(location.pathname);
@@ -14,10 +32,8 @@ function App() {
     addEventListener("popstate", update);
     return () => removeEventListener("popstate", update);
   }, []);
-  const [, role, code] = path.replace(/^\/picster/, "").split("/");
-  if (role === "host" && code) return <Host key={code} code={code} />;
-  if (role === "play" && code) return <Player key={code} code={code} />;
-  return <Landing />;
+  const code = path.slice(BASE.length + 1);
+  return CODE_PATTERN.test(code) ? <RoomPage key={code} code={code} /> : <Landing />;
 }
 
 createRoot(document.getElementById("root")!).render(
