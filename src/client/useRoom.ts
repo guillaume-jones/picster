@@ -62,6 +62,7 @@ export function useRoom(code: string) {
         setConnected(false);
         if (event.code === 4000) return end("closed");
         if (event.code === 4001) return end("kicked");
+        if (event.code === 4002) return;
         if (disposed) return;
         failures++;
         if (failures >= 2)

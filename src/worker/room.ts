@@ -219,6 +219,7 @@ export class Room extends DurableObject<Env> {
     const viewer = this.viewerFor(request.headers.get("X-Picster-Secret") ?? "");
     if (!viewer) return Response.json({ error: "Room not found" }, { status: 404 });
     const { 0: client, 1: server } = new WebSocketPair();
+    for (const old of this.ctx.getWebSockets(viewer).slice(0, -2)) old.close(4002, "too many tabs");
     this.ctx.acceptWebSocket(server, [viewer]);
     server.serializeAttachment({ viewer, at: Date.now() } satisfies Attachment);
     if (viewer !== "host") this.resume();
@@ -237,10 +238,11 @@ export class Room extends DurableObject<Env> {
     }
     if (!message || typeof message !== "object" || message.step !== s.step) return;
     const viewer = viewerOf(ws);
-    if (viewer !== "host") this.resume();
     const fail = this.handle(viewer, message);
-    if (fail) this.send(ws, { type: "error", message: fail });
-    else if (message.type === "order" && !message.lock) this.save();
+    if (fail) return this.send(ws, { type: "error", message: fail });
+    const wasPaused = s.paused;
+    if (viewer !== "host") this.resume();
+    if (message.type === "order" && !message.lock && !wasPaused) this.save();
     else this.commit();
   }
 
@@ -254,6 +256,7 @@ export class Room extends DurableObject<Env> {
 
   async alarm() {
     const s = this.state;
+    this.alarmAt = 0;
     if (!s) return;
     const now = Date.now();
     if (now >= s.expiresAt) return this.close();
@@ -388,7 +391,8 @@ export class Room extends DurableObject<Env> {
   private advance() {
     const s = this.state!;
     const connected = this.connectedPlayers();
-    if (connected.length && !connected.some((p) => p.id === s.vipId)) s.vipId = connected[0].id;
+    const open = new Set(this.openSockets().map(viewerOf));
+    if (!s.vipId || !open.has(s.vipId)) s.vipId = s.players.find((p) => open.has(p.id))?.id ?? s.vipId;
     const owner = this.currentPhoto()?.owner;
     if (s.phase === "upload" && s.players.length && s.players.every((p) => this.uploadedBy(p.id) >= s.perPlayer))
       this.startGame();
@@ -421,17 +425,11 @@ export class Room extends DurableObject<Env> {
 
   private startGame() {
     const s = this.state!;
-    const remaining = [...s.photos];
-    const order: Photo[] = [];
-    while (remaining.length) {
-      const others = remaining.filter((p) => p.owner !== order.at(-1)?.owner);
-      const pool = others.length ? others : remaining;
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      order.push(pick);
-      remaining.splice(remaining.indexOf(pick), 1);
-    }
     const sorted = s.photos.map((p) => p.date).sort(compareYM);
-    s.order = order.map((p) => p.id);
+    s.order = s.photos
+      .map((p) => ({ id: p.id, sort: Math.random() }))
+      .sort((a, b) => a.sort - b.sort)
+      .map((p) => p.id);
     s.timeline = [{ date: sorted[Math.floor(sorted.length / 2)], photoId: null }];
     s.turnIndex = 0;
     this.setPhase("intro", INTRO_MS);
@@ -644,7 +642,7 @@ export class Room extends DurableObject<Env> {
         avatar: p.avatarVersion ? `${base}/avatars/${p.id}?v=${p.avatarVersion}` : null,
         score: p.score,
         connected: connected.has(p.id),
-        uploaded: this.uploadedBy(p.id),
+        uploaded: s.phase === "upload" ? this.uploadedBy(p.id) : 0,
       })),
       perPlayer: s.perPlayer,
       now: Date.now(),

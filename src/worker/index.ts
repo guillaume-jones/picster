@@ -35,7 +35,8 @@ const randomCode = () =>
   );
 
 const readJpeg = async (request: Request, maxBytes: number) => {
-  if (!(Number(request.headers.get("Content-Length")) <= maxBytes)) return null;
+  const length = Number(request.headers.get("Content-Length"));
+  if (!length || length > maxBytes) return null;
   const bytes = await request.arrayBuffer();
   const head = new Uint8Array(bytes, 0, Math.min(3, bytes.byteLength));
   const isJpeg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
@@ -80,7 +81,7 @@ export default {
     if (rest === "/join" && request.method === "POST") {
       if (!(await env.JOIN_LIMITER.limit({ key: ip })).success) return error("Too many attempts, wait a minute", 429);
       const body = await request.json<{ name?: unknown }>().catch(() => ({}) as { name?: unknown });
-      return reply(await room.join(secret, typeof body.name === "string" ? body.name : ""));
+      return reply(await room.join(secret, typeof body?.name === "string" ? body.name : ""));
     }
 
     if (rest === "/me" && request.method === "GET") {
@@ -116,7 +117,7 @@ export default {
       return new Response(bytes, {
         headers: {
           "Content-Type": "image/jpeg",
-          "Cache-Control": "private, max-age=86400, immutable",
+          "Cache-Control": kind === "photos" ? "private, max-age=3600" : "private, max-age=86400, immutable",
           "X-Content-Type-Options": "nosniff",
         },
       });
