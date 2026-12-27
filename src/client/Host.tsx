@@ -93,7 +93,7 @@ function HostLobby({ room }: { room: Room }) {
   const joinUrl = `${location.origin}${BASE}/?code=${view.code}`;
   const qr = useMemo(() => renderSVG(joinUrl, { border: 1, blackColor: "#1b1036", whiteColor: "#fff4dc" }), [joinUrl]);
   const enough = view.players.length >= MIN_PLAYERS;
-  const size = view.players.length > 10 ? 72 : 96;
+  const size = view.players.length > 10 ? (innerHeight < 800 ? 56 : 72) : 96;
   return (
     <Screen className="host">
       <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: 56, flex: 1, minHeight: 0 }}>
@@ -228,7 +228,7 @@ function HostIntro({ view }: { view: View }) {
         })}
       </motion.div>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 20, zIndex: 1 }}>
-        <Wordmark size={Math.min(150, radius * 0.5)} delay={0.4 + view.players.length * 0.12} />
+        <Wordmark size={Math.min(150, radius * 0.38)} delay={0.4 + view.players.length * 0.12} />
         <motion.p
           className="big"
           initial={{ opacity: 0, y: 30 }}
@@ -375,8 +375,8 @@ function HostTimeline({ view, cards, step }: { view: View; cards: CardView[]; st
       if (player && result.gap !== null) (chips[result.gap] ??= []).push({ player, correct: result.correct });
     }
   const count = cards.length + (reveal && step >= 1 ? 1 : 0);
-  const zoom = reveal && step >= 1 && count > 7 ? Math.min(1.9, count / 6) : 1;
-  const origin = reveal ? ((insertedAt + 0.5) / (cards.length + 1)) * 100 : 50;
+  const zoom = reveal && step >= 1 && count > 7 ? Math.min(1.5, count / 7) : 1;
+  const origin = reveal ? Math.min(85, Math.max(15, ((insertedAt + 0.5) / (cards.length + 1)) * 100)) : 50;
   const width = `min(170px, calc((100vw - 80px) / ${count} - 16px))`;
   const frameFor = (card: CardView) => playerById(view, card.owner)?.color ?? "var(--sun)";
 
@@ -523,7 +523,7 @@ function HostFinal({ room }: { room: Room }) {
                 })}
               </div>
               <div style={{ width: "50%" }}>
-                <TimerBar room={room} />
+                <TimerBar room={room} big />
               </div>
             </motion.div>
           ) : (
@@ -610,14 +610,10 @@ function HostFinalReveal({ room }: { room: Room }) {
         transition={{ ...spring, delay: scoresDelay }}
       >
         {scored.map((p) => (
-          <div
-            key={p.id}
-            className="side-player"
-            style={{ background: "rgb(27 16 54 / 0.35)", borderRadius: 999, padding: "4px 14px 4px 4px" }}
-          >
+          <div key={p.id} className="score-card" style={{ rotate: `${rotationFor(p.id, 2)}deg` }}>
             <Avatar player={p} size={crowded ? 30 : 40} />
             {p.name}
-            <span style={{ color: "var(--mint)" }}>+{reveal.scores[p.id] ?? 0}</span>
+            <b>+{reveal.scores[p.id] ?? 0}</b>
           </div>
         ))}
       </motion.div>

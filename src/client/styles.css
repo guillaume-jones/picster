@@ -286,6 +286,43 @@ select {
   background: rgb(255 244 220 / 0.6);
 }
 
+@container (max-width: 96px) {
+  .card-label {
+    display: none;
+  }
+  .date-stamp {
+    position: static;
+    display: block;
+    text-align: center;
+    color: var(--ink);
+    text-shadow: none;
+    font:
+      800 11px / 1.9em "Bricolage Grotesque Variable",
+      sans-serif;
+    font-stretch: 75%;
+    letter-spacing: 0;
+  }
+  .card-start {
+    font-size: 0;
+  }
+}
+
+.score-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--cream);
+  color: var(--ink);
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  padding: 4px 14px 4px 4px;
+  font-weight: 800;
+}
+
+.score-card b {
+  color: #0d6e63;
+}
+
 .card-new {
   outline: 4px solid var(--cream);
   outline-offset: 3px;
@@ -820,6 +857,13 @@ select {
   flex: 1;
 }
 
+.podium-step > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .podium-step {
   display: flex;
   flex-direction: column;
@@ -831,6 +875,10 @@ select {
 }
 
 .also-ran {
+  background: var(--bg);
+  border-radius: 14px;
+  padding: 6px 14px;
+  align-self: center;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -1163,15 +1211,18 @@ select {
 
 .order-strip {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  align-items: center;
+  min-height: 26px;
+  overflow: hidden;
 }
 
-.order-empty {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  border: 2px dashed rgb(255 244 220 / 0.5);
+.order-strip .avatar {
+  margin-right: -8px;
+}
+
+.order-strip .muted {
+  margin-left: 16px;
+  font-weight: 800;
 }
 
 .order-grid {
@@ -1207,18 +1258,17 @@ select {
 
 .rank-badge {
   position: absolute;
-  top: 10px;
-  left: 50%;
-  translate: -50% 0;
-  width: 44px;
-  height: 44px;
+  top: -6px;
+  right: 6px;
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
   border-radius: 50%;
   border: 3px solid var(--ink);
   background: var(--sun);
   color: var(--ink);
-  font-size: 24px;
+  font-size: 18px;
   font-weight: 800;
 }
 

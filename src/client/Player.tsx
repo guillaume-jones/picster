@@ -380,22 +380,26 @@ function Place({ room, me }: Props) {
       <div className="timeline-end">↓ Later</div>
 
       <div className="sticky-bottom">
-        <b>
-          {turn.mine ? `Give ${GIFT_POINTS} points to someone` : "Who took it?"}{" "}
-          <span className="muted">{turn.mine ? "Anyone you like" : "Bonus, optional"}</span>
-        </b>
-        <div className="chips">
-          {others.map((p) => (
-            <button
-              key={p.id}
-              className={`chip ${guess === p.id ? "selected" : ""}`}
-              onClick={() => setGuess(guess === p.id ? null : p.id)}
-            >
-              <Avatar player={p} size={42} />
-              <span>{p.name}</span>
-            </button>
-          ))}
-        </div>
+        {(turn.mine || gap !== null) && (
+          <>
+            <b>
+              {turn.mine ? `Give ${GIFT_POINTS} points to someone` : "Who took it?"}{" "}
+              <span className="muted">{turn.mine ? "Anyone you like" : "Bonus, optional"}</span>
+            </b>
+            <div className="chips">
+              {others.map((p) => (
+                <button
+                  key={p.id}
+                  className={`chip ${guess === p.id ? "selected" : ""}`}
+                  onClick={() => setGuess(guess === p.id ? null : p.id)}
+                >
+                  <Avatar player={p} size={42} />
+                  <span>{p.name}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         {turn.mine ? (
           <Button
             className="btn-block"
@@ -617,21 +621,19 @@ function OrderPlayers({ room, me }: Props) {
         <b className="place-title">{chosen.question}</b>
         {timer}
         <div className="order-strip">
-          {chosen.players.map((_, i) => {
-            const p = playerById(view, order[i] ?? null);
-            return p ? (
-              <Avatar
-                key={p.id}
-                player={p}
-                size={32}
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                transition={spring}
-              />
-            ) : (
-              <span key={`empty-${i}`} className="order-empty" />
-            );
-          })}
+          {order.map((id) => (
+            <Avatar
+              key={id}
+              player={playerById(view, id)!}
+              size={26}
+              initial={{ scale: 0 }}
+              animate={{ scale: 1 }}
+              transition={spring}
+            />
+          ))}
+          <span className="muted">
+            {order.length}/{chosen.players.length}
+          </span>
         </div>
       </div>
       <p className="muted">Tap everyone from earliest to latest. Tap again to undo.</p>
