@@ -39,7 +39,7 @@ const joinHost = `${location.host}${BASE}`;
 export function HostScreens({ room: r }: { room: Room }) {
   const { view } = r;
   const stage =
-    view.phase === "reveal"
+    view.phase === "reveal" || view.phase === "show"
       ? "turn"
       : view.phase.startsWith("final-") && view.phase !== "final-reveal"
         ? "final"
@@ -297,7 +297,7 @@ function HostTurn({ room }: { room: Room }) {
               </motion.div>
             )}
           </AnimatePresence>
-          {!reveal && (
+          {view.phase === "turn" && (
             <div style={{ width: "60%" }}>
               <TimerBar room={room} big />
             </div>

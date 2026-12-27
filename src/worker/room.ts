@@ -13,7 +13,7 @@ import {
   PLACE_POINTS,
   PLAYER_COLORS,
   REVEAL_MS,
-  TURN_MS,
+  SHOW_MS,
   compareYM,
   isCorrectGap,
   isValidYM,
@@ -22,6 +22,7 @@ import {
   photosPerPlayer,
   randomToken,
   speedMultiplier,
+  turnMs,
   type CardView,
   type ClientMessage,
   type Phase,
@@ -32,7 +33,7 @@ import {
 } from "../shared/game";
 
 const IDLE_MS = 60 * 60 * 1000;
-const STALE_MS = 40_000;
+const STALE_MS = 60_000;
 
 interface Player {
   id: string;
@@ -202,7 +203,7 @@ export class Room extends DurableObject<Env> {
       photo.owner === viewer ||
       s.phase === "podium" ||
       s.timeline.some((c) => c.photoId === photoId) ||
-      (s.phase === "turn" && s.order[s.turnIndex] === photoId);
+      ((s.phase === "show" || s.phase === "turn") && s.order[s.turnIndex] === photoId);
     return visible ? this.file(photoId) : null;
   }
 
@@ -267,6 +268,7 @@ export class Room extends DurableObject<Env> {
       return this.save(false);
     }
     if (s.phase === "intro") this.startTurn();
+    else if (s.phase === "show") this.setPhase("turn", turnMs(s.turnIndex));
     else if (s.phase === "turn") this.revealTurn();
     else if (s.phase === "reveal") this.nextTurn();
     else if (s.phase === "final-order") this.revealFinal();
@@ -440,7 +442,7 @@ export class Room extends DurableObject<Env> {
     s.answers = {};
     s.gift = null;
     s.reveal = null;
-    this.setPhase("turn", TURN_MS);
+    this.setPhase("show", SHOW_MS);
   }
 
   private revealTurn() {
@@ -454,7 +456,7 @@ export class Room extends DurableObject<Env> {
       const correct = !!answer && isCorrectGap(dates, answer.gap, photo.date);
       const guessCorrect = answer?.guess === photo.owner;
       const base = (correct ? PLACE_POINTS : 0) + (guessCorrect ? GUESS_POINTS : 0);
-      const points = answer ? Math.round(base * speedMultiplier(s.deadline! - answer.at)) : 0;
+      const points = answer ? Math.round(base * speedMultiplier(s.deadline! - answer.at, s.duration)) : 0;
       results[p.id] = { gap: answer?.gap ?? null, guess: answer?.guess ?? null, correct, guessCorrect, points };
     }
     const uploaderPoints =
@@ -669,7 +671,7 @@ export class Room extends DurableObject<Env> {
           .filter((p) => p.owner === viewer)
           .map((p) => ({ id: p.id, url: photoUrl(p.id), date: p.date })),
         turn:
-          (s.phase === "turn" || s.phase === "reveal") && current
+          ["show", "turn", "reveal"].includes(s.phase) && current
             ? {
                 index: s.turnIndex,
                 total: s.order.length,

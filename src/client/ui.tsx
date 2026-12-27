@@ -12,6 +12,7 @@ const PHASE_COLORS: Record<Phase | "home", string> = {
   lobby: "#3a1d8f",
   upload: "#0d6e63",
   intro: "#d9361b",
+  show: "#1d3fb8",
   turn: "#1d3fb8",
   reveal: "#1d3fb8",
   leaderboard: "#a3195b",

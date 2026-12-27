@@ -36,6 +36,7 @@ export function PlayerScreens({ room }: { room: Room }) {
         {view.phase === "lobby" && <PhoneLobby {...props} />}
         {view.phase === "upload" && <PhoneUpload {...props} />}
         {view.phase === "intro" && <LookUp me={me} text="Eyes on the big screen!" />}
+        {view.phase === "show" && <LookUp me={me} text={turn?.mine ? "Your photo is up!" : "Eyes up!"} />}
         {view.phase === "turn" && (locked ? <LockedIn {...props} /> : <Place {...props} />)}
         {view.phase === "reveal" && <PhoneResult {...props} />}
         {view.phase === "leaderboard" && <PhoneStandings {...props} />}

@@ -11,7 +11,8 @@ export const MAX_NAME_LENGTH = 16;
 export const MAX_PHOTO_BYTES = 1_500_000;
 export const MAX_AVATAR_BYTES = 200_000;
 
-export const TURN_MS = 15_000;
+export const SHOW_MS = 2_500;
+export const turnMs = (index: number) => 10_000 + Math.round((index * 2_000) / 3);
 export const REVEAL_MS = 9_000;
 export const INTRO_MS = 6_500;
 export const PLACE_POINTS = 100;
@@ -28,8 +29,8 @@ export const randomToken = (bytes: number) =>
 
 export const photosPerPlayer = (players: number) => (players === 3 ? 4 : Math.max(1, Math.floor(18 / players)));
 export const orderMs = (players: number) => Math.max(60, 30 + 5 * players) * 1000;
-export const speedMultiplier = (remainingMs: number) =>
-  1 + SPEED_BONUS * Math.min(1, Math.max(0, remainingMs / TURN_MS));
+export const speedMultiplier = (remainingMs: number, durationMs: number) =>
+  1 + SPEED_BONUS * Math.min(1, Math.max(0, remainingMs / durationMs));
 
 export const PLAYER_COLORS = [
   "#ff5b3a",
@@ -110,6 +111,7 @@ export type Phase =
   | "lobby"
   | "upload"
   | "intro"
+  | "show"
   | "turn"
   | "reveal"
   | "leaderboard"
