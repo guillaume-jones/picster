@@ -1,0 +1,114 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ClientMessage, ServerMessage, View } from "../shared/game";
+import { API, ApiError, forgetRoom, whoami } from "./api";
+
+export type Gone = "kicked" | "closed" | "missing";
+
+const HEARTBEAT_MS = 15_000;
+const STALE_MS = 35_000;
+
+export function useRoom(code: string) {
+  const [view, setView] = useState<View | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [gone, setGone] = useState<Gone | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const socket = useRef<WebSocket | null>(null);
+  const clockOffset = useRef(0);
+
+  useEffect(() => {
+    let disposed = false;
+    let retryTimer = 0;
+    let failures = 0;
+    let lastMessageAt = Date.now();
+
+    const end = (reason: Gone) => {
+      disposed = true;
+      forgetRoom();
+      setGone(reason);
+    };
+
+    const connect = () => {
+      if (
+        disposed ||
+        socket.current?.readyState === WebSocket.CONNECTING ||
+        socket.current?.readyState === WebSocket.OPEN
+      )
+        return;
+      clearTimeout(retryTimer);
+      const ws = new WebSocket(
+        `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${API}/rooms/${code}/ws`,
+      );
+      socket.current = ws;
+      ws.onopen = () => {
+        failures = 0;
+        lastMessageAt = Date.now();
+        setConnected(true);
+      };
+      ws.onmessage = ({ data }) => {
+        lastMessageAt = Date.now();
+        if (data === "pong") return;
+        const message = JSON.parse(data) as ServerMessage;
+        if (message.type === "state") {
+          clockOffset.current = message.view.now - Date.now();
+          setView(message.view);
+        } else if (message.type === "error") setError(message.message);
+        else end(message.reason);
+      };
+      ws.onclose = (event) => {
+        if (socket.current === ws) socket.current = null;
+        setConnected(false);
+        if (event.code === 4000) return end("closed");
+        if (event.code === 4001) return end("kicked");
+        if (disposed) return;
+        failures++;
+        if (failures >= 2)
+          whoami(code).catch((e) => e instanceof ApiError && (e.status === 404 || e.status === 401) && end("missing"));
+        retryTimer = window.setTimeout(connect, Math.min(5000, 300 * 2 ** failures));
+      };
+    };
+
+    const wake = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastMessageAt > STALE_MS) socket.current?.close();
+      connect();
+    };
+
+    const heartbeat = window.setInterval(() => {
+      const ws = socket.current;
+      if (ws?.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - lastMessageAt > STALE_MS) ws.close();
+      else ws.send("ping");
+    }, HEARTBEAT_MS);
+
+    connect();
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    window.addEventListener("pageshow", wake);
+    return () => {
+      disposed = true;
+      clearTimeout(retryTimer);
+      clearInterval(heartbeat);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+      window.removeEventListener("pageshow", wake);
+      socket.current?.close();
+    };
+  }, [code]);
+
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(null), 3500);
+    return () => clearTimeout(timer);
+  }, [error]);
+
+  const send = useCallback((message: ClientMessage) => {
+    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
+    else setError("Reconnecting… try again in a sec");
+  }, []);
+
+  const serverNow = useCallback(() => Date.now() + clockOffset.current, []);
+
+  return { view, connected, gone, error, setError, send, serverNow };
+}
+
+export type Room = ReturnType<typeof useRoom> & { view: View };
