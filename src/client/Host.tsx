@@ -3,6 +3,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { renderSVG } from "uqr";
 import {
   GIFT_POINTS,
+  MAX_PLAYERS,
   MIN_PLAYERS,
   TURN_MS,
   formatYM,
@@ -86,7 +87,7 @@ function Header({ view, left }: { view: View; left?: React.ReactNode }) {
 function CodeTiles({ code }: { code: string }) {
   const colors = ["var(--tomato)", "var(--sun)", "var(--mint)", "var(--sky)", "var(--pink)", "var(--lime)"];
   return (
-    <div className="code-tiles" style={{ fontSize: 84 }}>
+    <div className="code-tiles" style={{ fontSize: "clamp(56px, 10vh, 110px)" }}>
       {[...code].map((letter, i) => (
         <motion.span
           key={i}
@@ -107,6 +108,7 @@ function HostLobby({ room }: { room: Room }) {
   const joinUrl = `${location.origin}/picster/?code=${view.code}`;
   const qr = useMemo(() => renderSVG(joinUrl, { border: 1, blackColor: "#1b1036", whiteColor: "#fff4dc" }), [joinUrl]);
   const enough = view.players.length >= MIN_PLAYERS;
+  const size = view.players.length > 10 ? 72 : 96;
   return (
     <Screen className="host">
       <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: 56, flex: 1, minHeight: 0 }}>
@@ -118,7 +120,7 @@ function HostLobby({ room }: { room: Room }) {
           <CodeTiles code={view.code} />
           <div style={{ display: "flex", gap: 24, alignItems: "center" }}>
             <motion.div
-              className="qr"
+              className="qr tape"
               dangerouslySetInnerHTML={{ __html: qr }}
               initial={{ scale: 0, rotate: -20 }}
               animate={{ scale: 1, rotate: -3 }}
@@ -129,16 +131,16 @@ function HostLobby({ room }: { room: Room }) {
                 Everybody's in →
               </Button>
               <span className="muted">
-                {enough ? "The VIP 👑 can start from their phone too" : `Need at least ${MIN_PLAYERS} players`}
+                {enough ? "The VIP ♛ can start from their phone too" : `Need at least ${MIN_PLAYERS} players`}
               </span>
             </div>
           </div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 28, paddingTop: 30, minHeight: 0 }}>
-          <h2>
+          <h2 style={{ textAlign: "center" }}>
             {view.players.length
-              ? `${view.players.length} player${view.players.length > 1 ? "s" : ""}`
-              : "Waiting for players…"}
+              ? `${view.players.length} player${view.players.length > 1 ? "s" : ""}${view.players.length >= MAX_PLAYERS ? " · full" : ""}`
+              : "Grab your phones"}
           </h2>
           <div className="lobby-grid">
             <AnimatePresence mode="popLayout">
@@ -152,7 +154,7 @@ function HostLobby({ room }: { room: Room }) {
                   exit={{ scale: 0, rotate: 40, y: 200, opacity: 0 }}
                   transition={spring}
                 >
-                  <Avatar player={p} size={96} dim={!p.connected} badge={p.id === view.vipId ? "👑" : undefined} />
+                  <Avatar player={p} size={size} dim={!p.connected} badge={p.id === view.vipId && "vip"} />
                   <span className="name">{p.name}</span>
                   <button
                     className="kick"
@@ -194,7 +196,12 @@ function HostUpload({ room }: { room: Room }) {
               animate={done ? { y: [0, -30, 0], opacity: 1, scale: 1.08 } : { y: 0, opacity: 1, scale: 1 }}
               transition={{ ...spring, delay: done ? 0 : i * 0.05 }}
             >
-              <Avatar player={p} size={96} dim={!p.connected} badge={done ? "✅" : undefined} />
+              <Avatar
+                player={p}
+                size={view.players.length > 10 ? 72 : 96}
+                dim={!p.connected}
+                badge={done && "done"}
+              />
               <span className="name">{p.name}</span>
               <div className="pips">
                 {Array.from({ length: view.perPlayer }, (_, j) => (
@@ -241,7 +248,7 @@ function HostIntro({ view }: { view: View }) {
         })}
       </motion.div>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 20, zIndex: 1 }}>
-        <Wordmark size={150} delay={0.4 + view.players.length * 0.12} />
+        <Wordmark size={Math.min(150, radius * 0.5)} delay={0.4 + view.players.length * 0.12} />
         <motion.p
           className="big"
           initial={{ opacity: 0, y: 30 }}
@@ -287,6 +294,7 @@ function HostTurn({ room }: { room: Room }) {
             {(!reveal || step < 1) && (
               <PhotoCard
                 key={turn.photo}
+                className="tape"
                 layoutId={turn.photo}
                 card={{ key: turn.photo, photo: turn.photo, date: { y: 0 } }}
                 showDate={false}
@@ -306,15 +314,18 @@ function HostTurn({ room }: { room: Room }) {
                 transition={spring}
               >
                 <motion.div initial={{ rotateY: 180 }} animate={{ rotateY: 0 }} transition={{ ...spring, delay: 0.2 }}>
-                  <Avatar player={owner} size={72} />
+                  <Avatar player={owner} size={110} />
                 </motion.div>
-                Snapped by {owner.name}
+                <span>
+                  <small>Snapped by</small>
+                  {owner.name}
+                </span>
               </motion.div>
             )}
           </AnimatePresence>
           {!reveal && (
             <div style={{ width: "60%" }}>
-              <TimerBar deadline={view.deadline} total={TURN_MS} serverNow={serverNow} />
+              <TimerBar deadline={view.deadline} total={TURN_MS} serverNow={serverNow} big />
             </div>
           )}
         </div>
@@ -330,8 +341,9 @@ function SidePanel({ view, step }: { view: View; step: number }) {
   const turn = view.turn!;
   const before = reveal && step < 4 ? view.previousScores : undefined;
   const ranked = rankPlayers(view.players, before);
+  if (!reveal) ranked.sort((a, b) => Number(turn.answered.includes(a.id)) - Number(turn.answered.includes(b.id)));
   return (
-    <div className="side-panel">
+    <div className={`side-panel ${view.players.length > 10 ? "compact" : ""}`}>
       {ranked.map((p) => {
         const result = reveal?.results[p.id];
         const isOwner = reveal?.card.owner === p.id;
@@ -341,17 +353,15 @@ function SidePanel({ view, step }: { view: View; step: number }) {
           <motion.div key={p.id} className="side-player" layout transition={softSpring}>
             <Avatar
               player={p}
-              size={40}
+              size={view.players.length > 10 ? 30 : 40}
               dim={!reveal && !answered}
               animate={answered && !reveal ? { scale: [1, 1.25, 1] } : { scale: 1 }}
               badge={
                 !reveal && answered
-                  ? "✓"
+                  ? "done"
                   : reveal && step >= 3 && result?.guessCorrect
-                    ? "👀"
-                    : isOwner && step >= 3
-                      ? "📸"
-                      : undefined
+                    ? "spotted"
+                    : isOwner && step >= 3 && "uploader"
               }
             />
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
@@ -410,32 +420,36 @@ function HostTimeline({ view, cards, step }: { view: View; cards: CardView[]; st
             <Fragment key={`gap-${gap}-${cards[gap]?.key ?? "end"}`}>
               <div className={`gap ${hasCard ? "has-card" : ""}`}>
                 <div className="gap-chips">
-                  {(chips[gap] ?? []).map(({ player, correct }, i) => (
+                  {(chips[gap] ?? []).slice(0, 6).map(({ player, correct }, i) => (
                     <Avatar
                       key={player.id}
                       player={player}
-                      size={30}
+                      size={40}
+                      badge={step >= 2 && (correct ? "done" : "wrong")}
                       initial={{ y: -60, opacity: 0 }}
                       animate={
                         step >= 2
                           ? correct
-                            ? { y: 0, opacity: 1, scale: 1.2 }
-                            : { y: 20, opacity: 0.2, rotate: 25 }
+                            ? { y: 0, opacity: 1, scale: 1.15 }
+                            : { y: 8, opacity: 0.7, rotate: 20 }
                           : { y: 0, opacity: 1 }
                       }
                       transition={{ ...spring, delay: step >= 2 ? 0 : i * 0.08 }}
                     />
                   ))}
+                  {(chips[gap]?.length ?? 0) > 6 && <span className="chip-more">+{chips[gap].length - 6}</span>}
                 </div>
                 {hasCard && (
                   <PhotoCard
                     layoutId={reveal.card.photo!}
+                    className="card-new"
                     card={reveal.card}
                     frame={step >= 3 ? frameFor(reveal.card) : "var(--sun)"}
+                    caption={step >= 3 ? playerById(view, reveal.card.owner)?.name : undefined}
                     showDate={step >= 2}
                     width={width}
+                    animate={{ y: step < 4 ? -18 : 0, scale: step < 4 ? 1.12 : 1, rotate: rotationFor(reveal.card.key, 3) }}
                     transition={softSpring}
-                    style={{ rotate: rotationFor(reveal.card.key, 3) }}
                   />
                 )}
               </div>
@@ -444,9 +458,10 @@ function HostTimeline({ view, cards, step }: { view: View; cards: CardView[]; st
                   layout
                   card={cards[gap]}
                   frame={frameFor(cards[gap])}
+                  caption={playerById(view, cards[gap].owner)?.name}
                   width={width}
                   transition={softSpring}
-                  style={{ rotate: rotationFor(cards[gap].key, 3) }}
+                  style={{ rotate: rotationFor(cards[gap].key, 3), opacity: reveal && step >= 1 && step < 4 ? 0.6 : 1 }}
                 />
               )}
             </Fragment>
@@ -465,7 +480,7 @@ function HostLeaderboard({ room }: { room: Room }) {
         initial={{ scale: 3, rotate: -10, opacity: 0 }}
         animate={{ scale: 1, rotate: -2, opacity: 1 }}
         transition={spring}
-        style={{ fontSize: 72 }}
+        style={{ fontSize: "clamp(40px, 7vh, 72px)" }}
       >
         Halftime standings
       </motion.h2>
@@ -503,8 +518,11 @@ function HostFinal({ room }: { room: Room }) {
               animate={{ scale: 1, opacity: 1 }}
               transition={spring}
             >
-              <h2 style={{ fontSize: 68, maxWidth: 1100 }}>{final.chosen!.question}</h2>
-              <p className="big muted">Order everyone on your phone, earliest first</p>
+              <h2 style={{ fontSize: "clamp(40px, 8vh, 68px)", maxWidth: 1100 }}>{final.chosen!.question}</h2>
+              <p className="big muted">
+                Order everyone on your phone, earliest first · {final.locked.length}/{final.chosen!.players.length}{" "}
+                locked
+              </p>
               <div className="lobby-grid">
                 {final.chosen!.players.map((id, i) => {
                   const p = playerById(view, id)!;
@@ -516,7 +534,11 @@ function HostFinal({ room }: { room: Room }) {
                       animate={{ y: 0, opacity: 1 }}
                       transition={{ ...spring, delay: i * 0.06 }}
                     >
-                      <Avatar player={p} size={84} badge={final.locked.includes(id) ? "🔒" : undefined} />
+                      <Avatar
+                        player={p}
+                        size={final.chosen!.players.length > 10 ? 64 : 84}
+                        badge={final.locked.includes(id) && "done"}
+                      />
                       <span className="name">{p.name}</span>
                     </motion.div>
                   );
@@ -557,9 +579,9 @@ function HostFinal({ room }: { room: Room }) {
                   >
                     <Avatar
                       player={p}
-                      size={84}
+                      size={view.players.length > 10 ? 64 : 84}
                       dim={!p.connected}
-                      badge={final.progress[p.id] ? `${final.progress[p.id]}` : undefined}
+                      badge={!!final.progress[p.id] && "done"}
                     />
                     <span className="name">{p.name}</span>
                   </motion.div>
@@ -583,9 +605,10 @@ function HostFinalReveal({ room }: { room: Room }) {
   const ordered = Object.entries(reveal.dates).sort(([, a], [, b]) => compareYM(a, b));
   const scored = rankPlayers(view.players, reveal.scores);
   const scoresDelay = 0.6 + ordered.length * 0.45;
+  const crowded = ordered.length > 8;
   return (
     <Screen className="host center">
-      <h2 style={{ fontSize: 52 }}>{final.chosen?.question}</h2>
+      <h2 style={{ fontSize: "clamp(32px, 6vh, 52px)" }}>{final.chosen?.question}</h2>
       <div style={{ display: "flex", gap: 18, justifyContent: "center", flexWrap: "wrap", alignItems: "flex-start" }}>
         {ordered.map(([id, date], i) => {
           const p = playerById(view, id)!;
@@ -597,7 +620,7 @@ function HostFinalReveal({ room }: { room: Room }) {
               animate={{ y: 0, rotate: rotationFor(id, 5), opacity: 1 }}
               transition={{ ...spring, delay: 0.6 + i * 0.45 }}
             >
-              <Avatar player={p} size={90} />
+              <Avatar player={p} size={crowded ? 56 : 90} />
               <span className="name">{p.name}</span>
               <span style={{ background: "var(--sun)", color: "var(--ink)", borderRadius: 10, padding: "2px 10px" }}>
                 {formatYM(date)}
@@ -616,9 +639,9 @@ function HostFinalReveal({ room }: { room: Room }) {
           <div
             key={p.id}
             className="side-player"
-            style={{ background: "rgb(27 16 54 / 0.35)", borderRadius: 999, padding: "6px 16px 6px 6px" }}
+            style={{ background: "rgb(27 16 54 / 0.35)", borderRadius: 999, padding: "4px 14px 4px 4px" }}
           >
-            <Avatar player={p} size={40} />
+            <Avatar player={p} size={crowded ? 30 : 40} />
             {p.name}
             <span style={{ color: "var(--mint)" }}>+{reveal.scores[p.id] ?? 0}</span>
           </div>
@@ -626,7 +649,7 @@ function HostFinalReveal({ room }: { room: Room }) {
       </motion.div>
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: scoresDelay + 0.8 }}>
         <Button onClick={() => send({ type: "continue", phase: view.phase })} style={{ fontSize: 28 }}>
-          Crown the winners 👑
+          Crown the winners ♛
         </Button>
       </motion.div>
     </Screen>
@@ -637,9 +660,15 @@ function HostPodium({ room }: { room: Room }) {
   const { view, send } = room;
   const ranked = rankPlayers(view.players);
   const podium = [ranked[1], ranked[0], ranked[2]];
-  const heights = [220, 320, 150];
+  const heights = ["20vh", "30vh", "13vh"];
   const delays = [2.2, 3.8, 0.6];
   const colors = ["var(--sky)", "var(--sun)", "var(--pink)"];
+  const avatarSize = Math.min(140, innerHeight * 0.15);
+  const [crowned, setCrowned] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setCrowned(true), (delays[1] + 0.6) * 1000);
+    return () => clearTimeout(timer);
+  }, []);
   return (
     <Screen className="host" style={{ position: "relative" }}>
       <Credits cards={view.credits} players={view.players} delay={6} />
@@ -649,9 +678,10 @@ function HostPodium({ room }: { room: Room }) {
           initial={{ y: -100, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           transition={spring}
-          style={{ fontSize: 72 }}
+          key={String(crowned)}
+          style={{ fontSize: "clamp(40px, 8vh, 72px)" }}
         >
-          And the winner is…
+          {crowned && ranked[0] ? `${ranked[0].name} wins!` : "And the winner is…"}
         </motion.h2>
       </div>
       <div className="podium" style={{ zIndex: 2 }}>
@@ -669,7 +699,7 @@ function HostPodium({ room }: { room: Room }) {
                 animate={{ scale: i === 1 ? [0, 1.4, 1.1] : 1 }}
                 transition={{ ...spring, delay: delays[i] + 0.4 }}
               >
-                <Avatar player={p} size={i === 1 ? 140 : 104} badge={i === 1 ? "👑" : undefined} />
+                <Avatar player={p} size={i === 1 ? avatarSize : avatarSize * 0.75} badge={i === 1 && "vip"} />
               </motion.div>
               <span>{p.name}</span>
               <span style={{ color: "var(--sun)" }}>{p.score}</span>
@@ -682,6 +712,20 @@ function HostPodium({ room }: { room: Room }) {
           ),
         )}
       </div>
+      {ranked.length > 3 && (
+        <motion.div
+          className="also-ran"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: delays[1] + 1 }}
+        >
+          {ranked.slice(3).map((p, i) => (
+            <span key={p.id}>
+              <b>{i + 4}</b> {p.name}
+            </span>
+          ))}
+        </motion.div>
+      )}
       <motion.div
         style={{ display: "flex", gap: 16, justifyContent: "center", zIndex: 2 }}
         initial={{ opacity: 0, y: 40 }}

@@ -111,7 +111,7 @@ function PhoneLobby({ room, me }: Props) {
     <Screen className="phone center">
       <label style={{ cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
         <motion.div initial={{ scale: 0, rotate: -90 }} animate={{ scale: 1, rotate: 0 }} transition={spring}>
-          <Avatar player={me} size={160} dim={busy} badge={isVip(room) ? "👑" : undefined} />
+          <Avatar player={me} size={160} dim={busy} badge={isVip(room) && "vip"} />
         </motion.div>
         <span className="muted">Tap to change your pic</span>
         <input type="file" accept="image/*" hidden onChange={(e) => changeAvatar(e.target.files?.[0])} />
@@ -122,7 +122,7 @@ function PhoneLobby({ room, me }: Props) {
       </p>
       {isVip(room) && (
         <>
-          <p className="muted">You're the VIP 👑 Start when everyone's here.</p>
+          <p className="muted">You're the VIP ♛ Start when everyone's here.</p>
           <VipButton room={room} disabled={view.players.length < MIN_PLAYERS}>
             {view.players.length < MIN_PLAYERS ? `Need ${MIN_PLAYERS}+ players` : "Everybody's in →"}
           </VipButton>
@@ -232,10 +232,10 @@ function PhoneUpload({ room, me }: Props) {
             transition={spring}
           >
             <img src={item.url} alt="" />
+            <span className="muted" style={{ flex: 1, paddingRight: 36 }}>
+              {item.found ? "Date from the photo. Fix it if wrong" : "No date found. When was it taken?"}
+            </span>
             <div className="body">
-              <span className="muted" style={{ fontSize: 14 }}>
-                {item.found ? "Date from the photo. Fix it if wrong" : "No date found. When was it taken?"}
-              </span>
               <DatePicker
                 value={item.date}
                 monthOptional={false}
@@ -264,7 +264,11 @@ function PhoneUpload({ room, me }: Props) {
             className={`btn ${pending.length ? "btn-ghost" : "btn-sun"} btn-block`}
             style={{ textAlign: "center" }}
           >
-            {view.myPhotos.length + pending.length ? `Pick ${remaining} more` : "Choose photos"}
+            {view.myPhotos.length + pending.length
+              ? `Pick ${remaining} more`
+              : view.perPlayer === 1
+                ? "Choose a photo"
+                : "Choose photos"}
             <input
               type="file"
               accept="image/*"
@@ -289,18 +293,37 @@ function PhoneUpload({ room, me }: Props) {
   );
 }
 
+const LOCKED_LINES = ["Locked in. Poker face.", "Bold choice.", "Sealed. No take-backs.", "Locked in. Act natural."];
+
 function LockedIn({ room, me }: Props) {
   const { view, serverNow } = room;
   const turn = view.turn!;
   const guess = playerById(view, turn.myAnswer?.guess ?? null);
   const gift = playerById(view, turn.myGift);
+  const gap = turn.myAnswer?.gap;
+  const before = gap === undefined ? undefined : view.timeline[gap - 1];
+  const after = gap === undefined ? undefined : view.timeline[gap];
+  const where =
+    before && after
+      ? `Between ${formatYM(before.date)} and ${formatYM(after.date)}`
+      : before
+        ? `After ${formatYM(before.date)}`
+        : after
+          ? `Before ${formatYM(after.date)}`
+          : null;
   return (
-    <LookUp me={me} text="Locked in 🔒">
-      <p className="big muted">{gift
-          ? `${gift.name} gets your 5 points. Poker face!`
+    <LookUp me={me} text={LOCKED_LINES[turn.index % LOCKED_LINES.length]}>
+      {where && <p className="big">{where}</p>}
+      <p className="muted">
+        {gift
+          ? `${gift.name} gets your 5 points`
           : guess
             ? `You think ${guess.name} took it`
-            : "No uploader guess this time"}</p>
+            : "No uploader guess this time"}
+      </p>
+      <p className="muted">
+        {turn.answered.length}/{view.players.length} locked in
+      </p>
       <TimerBar deadline={view.deadline} total={TURN_MS} serverNow={serverNow} />
     </LookUp>
   );
@@ -317,11 +340,12 @@ function Place({ room, me }: Props) {
   const others = view.players.filter((p) => p.id !== me.id);
 
   useEffect(() => {
-    middle.current?.scrollIntoView({ block: "center" });
+    const box = middle.current?.getBoundingClientRect();
+    if (box) window.scrollTo({ top: box.top + scrollY - innerHeight / 2, behavior: "instant" });
   }, []);
 
   return (
-    <Screen className="phone" style={{ gap: 12 }}>
+    <Screen className="phone" style={{ gap: 10 }}>
       <div className="sticky-top">
         <div className="place-header">
           <PhotoCard
@@ -332,10 +356,10 @@ function Place({ room, me }: Props) {
             animate={{ x: 0, rotate: -4 }}
             transition={spring}
           />
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <b style={{ fontSize: 24 }}>Where does it go?</b>
+          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <b className="place-title">Where does it go?</b>
             <span className="muted">
-              {turn.mine ? "It's yours 🤫 Pretend to place it" : `Photo ${turn.index + 1} of ${turn.total} · tap to zoom`}
+              {turn.mine ? "It's yours. Pretend to place it" : `Photo ${turn.index + 1} of ${turn.total} · tap to zoom`}
             </span>
           </div>
         </div>
@@ -352,6 +376,7 @@ function Place({ room, me }: Props) {
               transition={spring}
               className={`slot ${gap === g ? "selected" : ""}`}
               onClick={() => setGap(g)}
+              aria-label="Place it here"
             >
               {gap === g ? (
                 <>
@@ -359,13 +384,13 @@ function Place({ room, me }: Props) {
                   Here!
                 </>
               ) : (
-                "Here?"
+                <span className="slot-pin">+</span>
               )}
             </motion.button>
             {cards[g] && (
               <motion.div layout transition={spring} className="phone-card">
-                {cards[g].photo ? <img src={cards[g].photo!} alt="" /> : <div className="thumb-start" />}
-                {formatYM(cards[g].date)}
+                {cards[g].photo ? <img src={cards[g].photo!} alt="" /> : <div className="thumb-start">start</div>}
+                <span className="phone-date">{formatYM(cards[g].date)}</span>
               </motion.div>
             )}
           </Fragment>
@@ -385,13 +410,17 @@ function Place({ room, me }: Props) {
               className={`chip ${guess === p.id ? "selected" : ""}`}
               onClick={() => setGuess(guess === p.id ? null : p.id)}
             >
-              <Avatar player={p} size={48} />
+              <Avatar player={p} size={42} />
               <span>{p.name}</span>
             </button>
           ))}
         </div>
         {turn.mine ? (
-          <Button className="btn-block" disabled={!guess} onClick={() => guess && send({ type: "gift", turn: turn.index, playerId: guess })}>
+          <Button
+            className="btn-block"
+            disabled={!guess}
+            onClick={() => guess && send({ type: "gift", turn: turn.index, playerId: guess })}
+          >
             {guess ? "Lock it in" : "Pick someone first"}
           </Button>
         ) : (
@@ -408,16 +437,8 @@ function Place({ room, me }: Props) {
       <AnimatePresence>
         {zoomed && (
           <motion.div
+            className="zoom"
             onClick={() => setZoomed(false)}
-            style={{
-              position: "fixed",
-              inset: 0,
-              zIndex: 20,
-              background: "var(--bg)",
-              display: "grid",
-              placeItems: "center",
-              padding: 20,
-            }}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -425,7 +446,6 @@ function Place({ room, me }: Props) {
             <motion.img
               src={turn.photo}
               alt=""
-              style={{ maxWidth: "100%", maxHeight: "85dvh", borderRadius: 16, border: "4px solid var(--ink)" }}
               initial={{ scale: 0.5, rotate: -8 }}
               animate={{ scale: 1, rotate: 0 }}
               exit={{ scale: 0.5 }}
@@ -435,6 +455,19 @@ function Place({ room, me }: Props) {
         )}
       </AnimatePresence>
     </Screen>
+  );
+}
+
+function Stamp({ children, delay = 0 }: { children: ReactNode; delay?: number }) {
+  return (
+    <motion.div
+      className="stamp"
+      initial={{ scale: 2.6, opacity: 0, rotate: -20 }}
+      animate={{ scale: 1, opacity: 1, rotate: -10 }}
+      transition={{ type: "spring", stiffness: 500, damping: 18, delay }}
+    >
+      {children}
+    </motion.div>
   );
 }
 
@@ -456,23 +489,25 @@ function ResultSplash({ color, children }: { color: string; children: ReactNode 
 function PhoneResult({ room, me }: Props) {
   const { view } = room;
   const reveal = view.reveal;
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    const timers = [2300, 3800].map((ms, i) => setTimeout(() => setStep(i + 1), ms));
+    return () => timers.forEach(clearTimeout);
+  }, []);
   if (!reveal) return null;
+  if (step === 0) return <LookUp me={me} text="Eyes up!" />;
   const owner = playerById(view, reveal.card.owner);
-  const pop = {
-    initial: { scale: 0, rotate: -20 },
-    animate: { scale: 1, rotate: -3 },
-    transition: { ...spring, delay: 0.3 },
-  };
+  const fadeIn = { initial: { opacity: 0, y: 20 }, animate: { opacity: 1, y: 0 }, transition: spring };
 
   if (reveal.card.owner === me.id) {
     const correct = Object.values(reveal.results).filter((r) => r.correct).length;
     return (
       <ResultSplash color="var(--sky)">
-        <motion.h2 {...pop}>Your photo!</motion.h2>
+        <Stamp>Your photo</Stamp>
         <p className="big">
           {correct} {correct === 1 ? "person" : "people"} placed it right
         </p>
-        <motion.span className="points" {...pop}>
+        <motion.span className="points" {...fadeIn}>
           +{reveal.uploaderPoints}
         </motion.span>
       </ResultSplash>
@@ -482,15 +517,23 @@ function PhoneResult({ room, me }: Props) {
   const answered = result?.gap !== null && result?.gap !== undefined;
   return (
     <ResultSplash color={result?.correct ? "var(--mint)" : answered ? "var(--tomato)" : "var(--lilac)"}>
-      <motion.h2 {...pop}>{result?.correct ? "Nailed it!" : answered ? "Nope!" : "Too slow 🐢"}</motion.h2>
+      <Stamp>{result?.correct ? "Nailed it" : answered ? "Nope" : "Too slow"}</Stamp>
       <p className="big">It's from {formatYM(reveal.card.date)}</p>
-      {owner && (
-        <p className="big">{result?.guessCorrect ? `👀 You spotted ${owner.name}!` : `Snapped by ${owner.name}`}</p>
+      {owner && step >= 2 && (
+        <motion.p className="big" {...fadeIn}>
+          {result?.guessCorrect ? `You spotted ${owner.name}!` : `Snapped by ${owner.name}`}
+        </motion.p>
       )}
-      {reveal.gift === me.id && owner && <p className="big">🎁 +5 from {owner.name}</p>}
-      <motion.span className="points" {...pop}>
-        +{(result?.points ?? 0) + (reveal.gift === me.id ? GIFT_POINTS : 0)}
-      </motion.span>
+      {reveal.gift === me.id && owner && step >= 2 && (
+        <motion.p className="big" {...fadeIn}>
+          +5 gift from {owner.name}
+        </motion.p>
+      )}
+      {step >= 2 && (
+        <motion.span className="points" {...fadeIn}>
+          +{(result?.points ?? 0) + (reveal.gift === me.id ? GIFT_POINTS : 0)}
+        </motion.span>
+      )}
     </ResultSplash>
   );
 }
@@ -503,11 +546,11 @@ function PhoneStandings({ room, me }: Props) {
         initial={{ scale: 2, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={spring}
-        style={{ fontSize: 48 }}
+        style={{ fontSize: 56 }}
       >
         You're #{rank}
       </motion.h2>
-      <Leaderboard view={room.view} compact />
+      <Leaderboard view={room.view} compact me={me.id} />
       <div className="sticky-bottom" style={{ marginTop: "auto" }}>
         <VipButton room={room}>On to the final round →</VipButton>
       </div>
@@ -552,7 +595,7 @@ function FinalQuestion({ room, me }: Props) {
                 ? "No worries, try this one"
                 : "Got it! Here's a backup in case someone skips"}
           </span>
-          <h2 style={{ fontSize: 38 }}>{question}</h2>
+          <h2 style={{ fontSize: 40 }}>{question}</h2>
           <DatePicker value={date} onChange={setDate} monthOptional />
           <div className="sticky-bottom" style={{ marginTop: "auto" }}>
             <Button className="btn-block" disabled={!isValidYM(date, false)} onClick={() => answer(date as YM)}>
@@ -573,73 +616,71 @@ function OrderPlayers({ room, me }: Props) {
   const final = view.final!;
   const chosen = final.chosen!;
   const [order, setOrder] = useState<string[]>(final.myOrder);
+  const latest = useRef(order);
   const locked = final.locked.includes(me.id);
-  const pool = chosen.players.filter((id) => !order.includes(id));
+  const timer = <TimerBar deadline={view.deadline} total={orderMs(chosen.players.length)} serverNow={serverNow} />;
 
-  const update = (next: string[]) => {
+  const toggle = (id: string) => {
+    const next = latest.current.includes(id) ? latest.current.filter((o) => o !== id) : [...latest.current, id];
+    latest.current = next;
     setOrder(next);
     send({ type: "order", order: next, lock: false });
   };
 
   if (locked)
     return (
-      <LookUp me={me} text="Locked in 🔒">
-        <TimerBar deadline={view.deadline} total={orderMs(chosen.players.length)} serverNow={serverNow} />
+      <LookUp me={me} text="Locked in. Poker face.">
+        {timer}
       </LookUp>
     );
 
   return (
     <Screen className="phone">
       <div className="sticky-top">
-        <b style={{ fontSize: 24 }}>{chosen.question}</b>
-        <TimerBar deadline={view.deadline} total={orderMs(chosen.players.length)} serverNow={serverNow} />
+        <b className="place-title">{chosen.question}</b>
+        {timer}
+        <div className="order-strip">
+          {chosen.players.map((_, i) => {
+            const p = playerById(view, order[i] ?? null);
+            return p ? (
+              <Avatar key={p.id} player={p} size={32} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={spring} />
+            ) : (
+              <span key={`empty-${i}`} className="order-empty" />
+            );
+          })}
+        </div>
       </div>
       <p className="muted">Tap everyone from earliest to latest. Tap again to undo.</p>
-      <div className="order-list">
-        <AnimatePresence mode="popLayout">
-          {order.map((id, i) => {
-            const p = playerById(view, id)!;
-            return (
-              <motion.div
-                key={id}
-                layout
-                layoutId={`order-${id}`}
-                className="order-item"
-                transition={spring}
-                onClick={() => update(order.filter((o) => o !== id))}
-              >
-                <Avatar player={p} size={44} />
-                {p.id === me.id ? "You" : p.name}
-                <span className="num">#{i + 1}</span>
-              </motion.div>
-            );
-          })}
-        </AnimatePresence>
-      </div>
-      <div className="order-pool">
-        <AnimatePresence mode="popLayout">
-          {pool.map((id) => {
-            const p = playerById(view, id)!;
-            return (
-              <motion.button
-                key={id}
-                layout
-                layoutId={`order-${id}`}
-                className="chip"
-                transition={spring}
-                onClick={() => update([...order, id])}
-              >
-                <Avatar player={p} size={64} />
-                <span>{p.id === me.id ? "You" : p.name}</span>
-              </motion.button>
-            );
-          })}
-        </AnimatePresence>
+      <div className="order-grid">
+        {chosen.players.map((id) => {
+          const p = playerById(view, id)!;
+          const rank = order.indexOf(id) + 1;
+          return (
+            <button key={id} className={`order-chip ${rank ? "placed" : ""}`} onClick={() => toggle(id)}>
+              <Avatar player={p} size={64} />
+              <AnimatePresence>
+                {rank > 0 && (
+                  <motion.span
+                    key={rank}
+                    className="rank-badge"
+                    initial={{ scale: 2, opacity: 0, rotate: -30 }}
+                    animate={{ scale: 1, opacity: 1, rotate: -8 }}
+                    exit={{ scale: 0, opacity: 0 }}
+                    transition={spring}
+                  >
+                    {rank}
+                  </motion.span>
+                )}
+              </AnimatePresence>
+              <span className="name">{p.id === me.id ? "You" : p.name}</span>
+            </button>
+          );
+        })}
       </div>
       <div className="sticky-bottom" style={{ marginTop: "auto" }}>
         <Button
           className="btn-block"
-          disabled={pool.length > 0}
+          disabled={order.length < chosen.players.length}
           onClick={() => send({ type: "order", order, lock: true })}
         >
           Lock it in
@@ -650,20 +691,23 @@ function OrderPlayers({ room, me }: Props) {
 }
 
 function FinalResult({ room, me }: Props) {
-  const points = room.view.final?.reveal?.scores[me.id] ?? 0;
+  const reveal = room.view.final?.reveal;
+  const points = reveal?.scores[me.id] ?? 0;
+  const delay = 0.6 + Object.keys(reveal?.dates ?? {}).length * 0.45;
   return (
     <Screen className="phone center">
-      <h2>Final round</h2>
-      <motion.span
-        style={{ fontSize: 80, fontWeight: 800 }}
-        initial={{ scale: 0, rotate: -30 }}
-        animate={{ scale: 1, rotate: -3 }}
-        transition={{ ...spring, delay: 0.4 }}
-      >
-        +{points}
-      </motion.span>
       <p className="big muted">Look up for the real order!</p>
-      <VipButton room={room}>Crown the winners 👑</VipButton>
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay }}>
+        <Stamp delay={delay}>+{points}</Stamp>
+      </motion.div>
+      <motion.div
+        style={{ width: "100%" }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ delay: delay + 0.8 }}
+      >
+        <VipButton room={room}>Crown the winners ♛</VipButton>
+      </motion.div>
     </Screen>
   );
 }
@@ -671,20 +715,34 @@ function FinalResult({ room, me }: Props) {
 function PhonePodium({ room, me }: Props) {
   const ranked = rankPlayers(room.view.players);
   const rank = ranked.findIndex((p) => p.id === me.id) + 1;
-  const medal = ["🏆", "🥈", "🥉"][rank - 1];
+  const [revealed, setRevealed] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setRevealed(true), 4000);
+    return () => clearTimeout(timer);
+  }, []);
   return (
     <Screen className="phone center">
-      {rank <= 3 && <Confetti delay={4} count={30} />}
-      <motion.div
-        initial={{ scale: 0 }}
-        animate={{ scale: 1 }}
-        transition={{ ...spring, delay: 4 }}
-        style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}
-      >
-        <Avatar player={me} size={140} badge={medal} />
-        <h2 style={{ fontSize: 64 }}>#{rank}</h2>
-        <p className="big">{me.score} points</p>
-      </motion.div>
+      {!revealed ? (
+        <motion.h2
+          style={{ fontSize: 56 }}
+          animate={{ rotate: [-4, 4, -4], scale: [1, 1.05, 1] }}
+          transition={{ repeat: Infinity, duration: 0.4 }}
+        >
+          Drumroll…
+        </motion.h2>
+      ) : (
+        <motion.div
+          initial={{ scale: 0 }}
+          animate={{ scale: 1 }}
+          transition={spring}
+          style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}
+        >
+          {rank <= 3 && <Confetti count={30} />}
+          <Avatar player={me} size={140} badge={rank === 1 && "vip"} />
+          <Stamp>#{rank}</Stamp>
+          <p className="big">{me.score} points</p>
+        </motion.div>
+      )}
       {isVip(room) && (
         <motion.div
           initial={{ opacity: 0 }}

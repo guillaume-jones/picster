@@ -119,7 +119,7 @@ export function Landing() {
       </form>
 
       <div className="divider">or</div>
-      <Button variant="ghost" disabled={busy} onClick={() => run(async () => navigate(`/host/${await createRoom()}`))}>
+      <Button variant="ghost" className="host-link" disabled={busy} onClick={() => run(async () => navigate(`/host/${await createRoom()}`))}>
         Host on this screen
       </Button>
       <Toast message={error} />

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, type HTMLMotionProps } from "motion/react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { navigate } from "./api";
 import { formatYM, MONTHS, type CardView, type Phase, type PlayerView, type View, type YM } from "../shared/game";
 
@@ -45,22 +45,54 @@ export const rotationFor = (key: string, range = 4) => {
 
 export const playerById = (view: View, id: string | null) => view.players.find((p) => p.id === id);
 
+const AVATAR_SHAPES = ["50%", "32%", "58% 42% 55% 45% / 48% 55% 45% 52%", "50% 50% 50% 14%"];
+
+export type Badge = "vip" | "done" | "wrong" | "spotted" | "uploader";
+const BADGES: Record<Badge, { glyph: string; color: string }> = {
+  vip: { glyph: "♛", color: "var(--sun)" },
+  done: { glyph: "✓", color: "var(--mint)" },
+  wrong: { glyph: "✕", color: "var(--tomato)" },
+  spotted: { glyph: "★", color: "var(--lilac)" },
+  uploader: { glyph: "◉", color: "var(--pink)" },
+};
+
 export function Avatar({
   player,
   size = 56,
   dim = false,
   badge,
+  style,
   ...props
-}: { player: PlayerView; size?: number; dim?: boolean; badge?: ReactNode } & HTMLMotionProps<"div">) {
+}: { player: PlayerView; size?: number; dim?: boolean; badge?: Badge | false } & HTMLMotionProps<"div">) {
+  const shape = AVATAR_SHAPES[Math.round(Math.abs(rotationFor(player.id, 100))) % AVATAR_SHAPES.length];
+  const sticker = badge ? BADGES[badge] : null;
   return (
     <motion.div
       className="avatar"
-      style={{ width: size, height: size, background: player.color, fontSize: size * 0.48, opacity: dim ? 0.35 : 1 }}
+      style={{
+        width: size,
+        height: size,
+        background: player.color,
+        fontSize: size * 0.48,
+        opacity: dim ? 0.35 : 1,
+        borderRadius: shape,
+        ...style,
+      }}
       title={player.name}
       {...props}
     >
       {player.avatar ? <img src={player.avatar} alt="" draggable={false} /> : [...player.name][0]?.toUpperCase()}
-      {badge && <span className="avatar-badge">{badge}</span>}
+      {sticker && (
+        <motion.span
+          className="avatar-badge"
+          style={{ background: sticker.color, fontSize: Math.max(12, size * 0.26) }}
+          initial={{ scale: 0, rotate: -40 }}
+          animate={{ scale: 1, rotate: -8 }}
+          transition={spring}
+        >
+          {sticker.glyph}
+        </motion.span>
+      )}
     </motion.div>
   );
 }
@@ -84,22 +116,32 @@ export function TimerBar({
   deadline,
   total,
   serverNow,
+  big = false,
 }: {
   deadline: number | null;
   total: number;
   serverNow: () => number;
+  big?: boolean;
 }) {
   useNow(!!deadline, 50);
   const remaining = deadline ? Math.max(0, deadline - serverNow()) : 0;
   const fraction = Math.min(1, remaining / total);
+  const seconds = Math.ceil(remaining / 1000);
+  const hurry = remaining > 0 && seconds <= 5;
   return (
-    <div className="timer">
+    <motion.div
+      className={`timer ${big ? "timer-big" : ""}`}
+      animate={hurry ? { x: [0, -4, 4, -2, 0], rotate: [0, -1, 1, 0] } : { x: 0, rotate: 0 }}
+      transition={hurry ? { repeat: Infinity, duration: 0.5 } : spring}
+    >
       <div
         className="timer-fill"
         style={{ transform: `scaleX(${fraction})`, background: fraction < 0.25 ? "var(--tomato)" : "var(--sun)" }}
       />
-      <span className="timer-label">{Math.ceil(remaining / 1000)}</span>
-    </div>
+      <span className="timer-label">
+        {seconds >= 60 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : seconds}
+      </span>
+    </motion.div>
   );
 }
 
@@ -108,6 +150,7 @@ export function PhotoCard({
   frame = "var(--sun)",
   width,
   showDate = true,
+  caption,
   className = "",
   style,
   ...props
@@ -116,29 +159,26 @@ export function PhotoCard({
   frame?: string;
   width?: number | string;
   showDate?: boolean;
+  caption?: string;
 } & HTMLMotionProps<"div">) {
   return (
     <motion.div className={`card ${className}`} style={{ width, background: frame, ...style }} {...props}>
-      {card.photo ? (
-        <img src={card.photo} alt="" draggable={false} />
-      ) : (
-        <div className="card-start">
-          <span>start</span>
-        </div>
-      )}
-      <div className="card-label">
+      <div className="card-photo">
+        {card.photo ? <img src={card.photo} alt="" draggable={false} /> : <div className="card-start">start</div>}
         <AnimatePresence>
           {showDate && (
             <motion.span
-              initial={{ scale: 2.4, opacity: 0, rotate: -12 }}
-              animate={{ scale: 1, opacity: 1, rotate: 0 }}
-              transition={spring}
+              className="date-stamp"
+              initial={{ opacity: 0, scale: 1.6 }}
+              animate={{ opacity: [0, 1, 0.4, 1], scale: 1 }}
+              transition={{ duration: 0.5 }}
             >
               {formatYM(card.date)}
             </motion.span>
           )}
         </AnimatePresence>
       </div>
+      <div className="card-label">{caption}</div>
     </motion.div>
   );
 }
@@ -156,17 +196,6 @@ export function DatePicker({
   return (
     <div className="date-picker">
       <select
-        value={value.m ?? ""}
-        onChange={(e) => onChange({ ...value, m: e.target.value ? Number(e.target.value) : undefined })}
-      >
-        <option value="">{monthOptional ? "Month (optional)" : "Month"}</option>
-        {MONTHS.map((m, i) => (
-          <option key={m} value={i + 1}>
-            {m}
-          </option>
-        ))}
-      </select>
-      <select
         value={value.y ?? ""}
         onChange={(e) => onChange({ ...value, y: e.target.value ? Number(e.target.value) : undefined })}
       >
@@ -174,6 +203,17 @@ export function DatePicker({
         {Array.from({ length: thisYear - 1949 }, (_, i) => thisYear - i).map((y) => (
           <option key={y} value={y}>
             {y}
+          </option>
+        ))}
+      </select>
+      <select
+        value={value.m ?? ""}
+        onChange={(e) => onChange({ ...value, m: e.target.value ? Number(e.target.value) : undefined })}
+      >
+        <option value="">{monthOptional ? "Month?" : "Month"}</option>
+        {MONTHS.map((m, i) => (
+          <option key={m} value={i + 1}>
+            {m}
           </option>
         ))}
       </select>
@@ -270,7 +310,7 @@ export function CountUp({
   return <>{value}</>;
 }
 
-export function Leaderboard({ view, compact = false }: { view: View; compact?: boolean }) {
+export function Leaderboard({ view, compact = false, me }: { view: View; compact?: boolean; me?: string }) {
   const [settled, setSettled] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(true), 900);
@@ -279,15 +319,17 @@ export function Leaderboard({ view, compact = false }: { view: View; compact?: b
   const previous = view.previousScores;
   const ranked = settled ? rankPlayers(view.players) : rankPlayers(view.players, previous);
   const top = Math.max(1, ...view.players.map((p) => p.score));
+  const columns = !compact && view.players.length > 8 ? "two-col" : "";
   return (
-    <ol className={`leaderboard ${compact ? "compact" : ""}`}>
+    <ol className={`leaderboard ${compact ? "compact" : ""} ${columns}`}>
       {ranked.map((p, i) => (
         <motion.li
           key={p.id}
           layout
-          transition={softSpring}
+          className={p.id === me ? "me" : ""}
+          transition={{ ...softSpring, delay: settled ? 0 : (ranked.length - i) * 0.05 }}
           initial={{ x: -200, opacity: 0 }}
-          animate={{ x: 0, opacity: 1 }}
+          animate={{ x: 0, opacity: 1, rotate: rotationFor(p.id, compact ? 0.6 : 1.2) }}
         >
           <span className="rank">{i + 1}</span>
           <Avatar player={p} size={compact ? 36 : 48} />
@@ -374,8 +416,7 @@ export function Credits({ cards, players, delay = 0 }: { cards: CardView[]; play
             const owner = players.find((p) => p.id === card.owner);
             return (
               <div key={card.key} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, rotate: `${rotationFor(card.key, 6)}deg` }}>
-                <PhotoCard card={card} frame={owner?.color} width="min(16vw, 200px)" />
-                <span style={{ fontWeight: 800 }}>{owner?.name}</span>
+                <PhotoCard card={card} frame={owner?.color} width="min(16vw, 220px)" caption={owner?.name} className="tape" />
               </div>
             );
           })}

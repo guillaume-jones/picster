@@ -1,4 +1,4 @@
-import "@fontsource-variable/bricolage-grotesque";
+import "@fontsource-variable/bricolage-grotesque/standard.css";
 import "./styles.css";
 import { MotionConfig } from "motion/react";
 import { StrictMode, useEffect, useState } from "react";
