@@ -1,7 +1,16 @@
 import { AnimatePresence, motion } from "motion/react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { GIFT_POINTS, MIN_PHOTOS, MIN_PLAYERS, formatYM, isValidYM, type PlayerView, type YM } from "../shared/game";
-import { deletePhoto, readPhotoDate, toJpeg, uploadAvatar, uploadPhoto } from "./api";
+import {
+  GIFT_POINTS,
+  MIN_PHOTOS,
+  MIN_PLAYERS,
+  formatYM,
+  isValidYM,
+  randomToken,
+  type PlayerView,
+  type YM,
+} from "../shared/game";
+import { deletePhoto, readPhotoDate, thumbUrl, toJpeg, uploadAvatar, uploadPhoto } from "./api";
 import {
   Avatar,
   Button,
@@ -63,9 +72,9 @@ function VipButton({ room, children, disabled }: { room: Room; children: ReactNo
 function LookUp({ me, text, children }: { me: PlayerView; text: string; children?: ReactNode }) {
   return (
     <Screen className="phone center">
-      <motion.div animate={{ y: [0, -24, 0], rotate: [0, -6, 6, 0] }} transition={{ repeat: Infinity, duration: 1.6 }}>
+      <div className="bounce">
         <Avatar player={me} size={140} />
-      </motion.div>
+      </div>
       <h2>{text}</h2>
       {children}
     </Screen>
@@ -114,6 +123,7 @@ function PhoneLobby({ room, me }: Props) {
 interface Pending {
   key: string;
   blob: Blob;
+  thumb: Blob;
   url: string;
   date: Partial<YM>;
   found: boolean;
@@ -133,9 +143,10 @@ function PhoneUpload({ room, me }: Props) {
     for (const file of chosen) {
       try {
         const [date, blob] = await Promise.all([readPhotoDate(file), toJpeg(file, 1200)]);
+        const thumb = await toJpeg(blob, 256, true);
         setPending((list) => [
           ...list,
-          { key: crypto.randomUUID(), blob, url: URL.createObjectURL(blob), date: date ?? {}, found: !!date },
+          { key: randomToken(8), blob, thumb, url: URL.createObjectURL(thumb), date: date ?? {}, found: !!date },
         ]);
       } catch {
         setError("Couldn't read one of those photos");
@@ -149,7 +160,7 @@ function PhoneUpload({ room, me }: Props) {
     setSending(true);
     for (const item of pending) {
       try {
-        await uploadPhoto(view.code, item.blob, item.date as Required<YM>);
+        await uploadPhoto(view.code, item.blob, item.thumb, item.date as Required<YM>);
         setPending((list) => list.filter((p) => p.key !== item.key));
       } catch (e) {
         setError(e instanceof Error ? e.message : "Upload failed");
@@ -184,7 +195,7 @@ function PhoneUpload({ room, me }: Props) {
             exit={{ x: 400, opacity: 0 }}
             transition={spring}
           >
-            <img src={photo.url} alt="" />
+            <img src={thumbUrl(photo.url)} alt="" />
             <div className="body">
               <b style={{ fontSize: 22 }}>{formatYM(photo.date)}</b>
               <span className="muted">Sent ✓</span>
@@ -310,6 +321,7 @@ function Place({ room, me }: Props) {
   const { view, send } = room;
   const turn = view.turn!;
   const cards = view.timeline;
+  const thumb = thumbUrl(turn.photo);
   const [gap, setGap] = useState<number | null>(null);
   const [guess, setGuess] = useState<string | null>(null);
   const [zoomed, setZoomed] = useState(false);
@@ -326,7 +338,7 @@ function Place({ room, me }: Props) {
       <div className="sticky-top">
         <div className="place-header">
           <PhotoCard
-            card={{ key: turn.photo, photo: turn.photo, date: { y: 0 } }}
+            card={{ key: turn.photo, photo: thumb, date: { y: 0 } }}
             showDate={false}
             onClick={() => setZoomed(true)}
             initial={{ x: -200, rotate: -30 }}
@@ -358,7 +370,7 @@ function Place({ room, me }: Props) {
             >
               {gap === g ? (
                 <>
-                  <motion.img layoutId="placing" src={turn.photo} alt="" transition={spring} />
+                  <motion.img layoutId="placing" layoutDependency={gap} src={thumb} alt="" transition={spring} />
                   Here!
                 </>
               ) : (
@@ -368,7 +380,7 @@ function Place({ room, me }: Props) {
             {cards[g] && (
               <motion.div layout layoutDependency={gap} transition={spring} className="phone-card">
                 {cards[g].photo ? (
-                  <img src={cards[g].photo!} alt="" loading="lazy" decoding="async" />
+                  <img src={thumbUrl(cards[g].photo!)} alt="" loading="lazy" decoding="async" />
                 ) : (
                   <div className="thumb-start">start</div>
                 )}
@@ -706,13 +718,7 @@ function PhonePodium({ room, me }: Props) {
   return (
     <Screen className="phone center">
       {!revealed ? (
-        <motion.h2
-          style={{ fontSize: 56 }}
-          animate={{ rotate: [-4, 4, -4], scale: [1, 1.05, 1] }}
-          transition={{ repeat: Infinity, duration: 0.4 }}
-        >
-          Drumroll…
-        </motion.h2>
+        <h2 className="drumroll">Drumroll…</h2>
       ) : (
         <motion.div
           initial={{ scale: 0 }}
@@ -737,7 +743,7 @@ function PhonePodium({ room, me }: Props) {
             Play again
           </Button>
           <Button className="btn-block" variant="ghost" onClick={() => room.send({ type: "quit" })}>
-            Quit
+            Leave
           </Button>
         </motion.div>
       )}

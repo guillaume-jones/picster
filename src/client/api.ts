@@ -1,4 +1,5 @@
-import { API_BASE, BASE, MAX_AVATAR_BYTES, MAX_PHOTO_BYTES, type YM } from "../shared/game";
+import { API_BASE, BASE, MAX_AVATAR_BYTES, MAX_PHOTO_BYTES, MAX_THUMB_BYTES, type YM } from "../shared/game";
+import { shrink, type ShrinkOptions } from "./shrink";
 
 const LAST_ROOM = "picster:last-room";
 
@@ -47,14 +48,16 @@ export const whoami = (code: string) => request<{ role: "host" | "player" }>(`/r
 export const uploadAvatar = (code: string, jpeg: Blob) =>
   request(`/rooms/${code}/avatar`, { method: "PUT", body: jpeg, headers: { "Content-Type": "image/jpeg" } });
 
-export const uploadPhoto = (code: string, jpeg: Blob, date: Required<YM>) =>
-  request(`/rooms/${code}/photos?y=${date.y}&m=${date.m}`, {
+export const uploadPhoto = (code: string, jpeg: Blob, thumb: Blob, date: Required<YM>) =>
+  request(`/rooms/${code}/photos?y=${date.y}&m=${date.m}&thumb=${thumb.size}`, {
     method: "POST",
-    body: jpeg,
+    body: new Blob([thumb, jpeg]),
     headers: { "Content-Type": "image/jpeg" },
   });
 
 export const deletePhoto = (code: string, id: string) => request(`/rooms/${code}/photos/${id}`, { method: "DELETE" });
+
+export const thumbUrl = (photoUrl: string) => `${photoUrl}?thumb`;
 
 export const lastRoom = () => localStorage.getItem(LAST_ROOM);
 
@@ -76,7 +79,24 @@ export async function readPhotoDate(file: File): Promise<Required<YM> | null> {
   return oldest ? { y: oldest.getFullYear(), m: oldest.getMonth() + 1 } : null;
 }
 
+const shrinkInWorker = (file: Blob, options: ShrinkOptions) =>
+  new Promise<Blob | null>((resolve) => {
+    const worker = new Worker(new URL("./shrink.worker.ts", import.meta.url), { type: "module" });
+    const finish = (blob: Blob | null) => {
+      worker.terminate();
+      resolve(blob);
+    };
+    worker.onmessage = ({ data }) => finish(data);
+    worker.onerror = () => finish(null);
+    worker.postMessage({ file, options });
+  });
+
 export async function toJpeg(file: Blob, maxSide: number, square = false): Promise<Blob> {
+  const limit = square ? Math.min(MAX_AVATAR_BYTES, MAX_THUMB_BYTES) : MAX_PHOTO_BYTES;
+  const options = { maxSide, square, limit };
+  const fromWorker = await shrinkInWorker(file, options);
+  if (fromWorker) return fromWorker;
+
   const url = URL.createObjectURL(file);
   const img = new Image();
   img.src = url;
@@ -85,18 +105,7 @@ export async function toJpeg(file: Blob, maxSide: number, square = false): Promi
   } finally {
     URL.revokeObjectURL(url);
   }
-  const { naturalWidth: w, naturalHeight: h } = img;
-  const side = Math.min(w, h);
-  const [sx, sy, sw, sh] = square ? [(w - side) / 2, (h - side) / 2, side, side] : [0, 0, w, h];
-  const scale = Math.min(1, maxSide / Math.max(sw, sh));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(sw * scale);
-  canvas.height = Math.round(sh * scale);
-  canvas.getContext("2d")!.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-  const limit = square ? MAX_AVATAR_BYTES : MAX_PHOTO_BYTES;
-  for (const quality of [0.82, 0.7, 0.55, 0.4]) {
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (blob && blob.size <= limit) return blob;
-  }
-  throw new Error("Couldn't shrink that image enough");
+  return shrink(img, img.naturalWidth, img.naturalHeight, options, (width, height) =>
+    Object.assign(document.createElement("canvas"), { width, height }),
+  );
 }

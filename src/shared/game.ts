@@ -10,6 +10,7 @@ export const MIN_PHOTOS = 2;
 export const MAX_NAME_LENGTH = 16;
 export const MAX_PHOTO_BYTES = 1_500_000;
 export const MAX_AVATAR_BYTES = 200_000;
+export const MAX_THUMB_BYTES = 60_000;
 
 export const SHOW_MS = 4_000;
 export const turnMs = (index: number) => 10_000 + Math.round((index * 2_000) / 3);
@@ -158,6 +159,7 @@ export interface View {
   duration: number;
   previousScores: Record<string, number>;
   timeline: CardView[];
+  preload: string | null;
   myPhotos: { id: string; url: string; date: YM }[];
   turn: {
     index: number;
@@ -200,4 +202,4 @@ export type ClientMessage =
   | { type: "quit" };
 
 export type ServerMessage =
-  { type: "state"; view: View } | { type: "error"; message: string } | { type: "gone"; reason: "kicked" | "closed" };
+  { type: "state"; view: View } | { type: "error"; message: string } | { type: "gone"; reason: "kicked" | "closed" | "left" };

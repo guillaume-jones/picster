@@ -1,5 +1,5 @@
 import { AnimatePresence, animate, motion, type HTMLMotionProps } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { navigate } from "./api";
 import type { Gone as GoneReason, Room } from "./useRoom";
 import { formatYM, MONTHS, type CardView, type Phase, type PlayerView, type View, type YM } from "../shared/game";
@@ -40,13 +40,12 @@ export const ACCENTS = [
 ];
 
 export function useSteps(times: number[], key?: unknown) {
-  const [step, setStep] = useState(0);
+  const [current, setCurrent] = useState({ key, step: 0 });
   useEffect(() => {
-    setStep(0);
-    const timers = times.map((ms, i) => setTimeout(() => setStep(i + 1), ms));
+    const timers = times.map((ms, i) => setTimeout(() => setCurrent({ key, step: i + 1 }), ms));
     return () => timers.forEach(clearTimeout);
   }, [key]);
-  return step;
+  return current.key === key ? current.step : 0;
 }
 
 export const finalRevealDelay = (count: number) => 0.6 + count * 0.45;
@@ -128,34 +127,38 @@ export function Button({
 
 export function TimerBar({ room, big = false }: { room: Room; big?: boolean }) {
   const { deadline, duration } = room.view;
+  const remainingNow = () => (deadline ? Math.max(0, deadline - room.serverNow()) : 0);
   const [, tick] = useState(0);
   useEffect(() => {
-    if (!deadline) return;
-    const timer = setInterval(() => tick((n) => n + 1), 250);
-    return () => clearInterval(timer);
+    let timer = 0;
+    const schedule = () => {
+      const remaining = remainingNow();
+      if (!remaining) return;
+      timer = window.setTimeout(() => (tick((n) => n + 1), schedule()), (remaining % 1000) + 10);
+    };
+    schedule();
+    return () => clearTimeout(timer);
   }, [deadline]);
-  const remaining = deadline ? Math.max(0, deadline - room.serverNow()) : 0;
-  const fraction = duration ? Math.min(1, remaining / duration) : 0;
-  const seconds = Math.ceil(remaining / 1000);
-  const hurry = remaining > 0 && seconds <= 5;
+  const drainDelay = useMemo(() => remainingNow() - duration, [deadline, duration]);
+  const seconds = Math.ceil(remainingNow() / 1000);
+  const hurry = seconds > 0 && seconds <= 5;
   return (
-    <motion.div
-      className={`timer ${big ? "timer-big" : ""}`}
-      animate={hurry ? { x: [0, -4, 4, -2, 0], rotate: [0, -1, 1, 0] } : { x: 0, rotate: 0 }}
-      transition={hurry ? { repeat: Infinity, duration: 0.5 } : spring}
-    >
-      <motion.div
-        key={deadline}
-        className="timer-fill"
-        style={{ background: fraction < 0.25 ? "var(--tomato)" : "var(--sun)" }}
-        initial={{ scaleX: fraction }}
-        animate={{ scaleX: 0 }}
-        transition={{ duration: remaining / 1000, ease: "linear" }}
-      />
+    <div className={`timer ${big ? "timer-big" : ""} ${hurry ? "timer-hurry" : ""}`}>
+      {deadline && (
+        <div
+          key={deadline}
+          className="timer-fill"
+          style={{
+            background: seconds * 1000 < duration * 0.25 ? "var(--tomato)" : "var(--sun)",
+            animationDuration: `${duration}ms`,
+            animationDelay: `${drainDelay}ms`,
+          }}
+        />
+      )}
       <span className="timer-label">
         {seconds >= 60 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : seconds}
       </span>
-    </motion.div>
+    </div>
   );
 }
 
@@ -351,6 +354,7 @@ export function Gone({ reason }: { reason: GoneReason }) {
   const message = {
     kicked: "You were removed from the room",
     closed: "That's a wrap! The room is closed",
+    left: "Thanks for playing!",
     missing: "That room doesn't exist anymore",
   }[reason];
   return (
@@ -377,13 +381,18 @@ export function Confetti({ delay = 0, count = 60 }: { delay?: number; count?: nu
   return (
     <>
       {pieces.map((p, i) => (
-        <motion.div
+        <div
           key={i}
           className="confetti"
-          style={{ left: `${p.left}%`, background: p.color }}
-          initial={{ y: -40 }}
-          animate={{ y: "110vh", rotate: p.spin, x: [0, 30, -30, 0] }}
-          transition={{ duration: p.duration, delay: p.delay, ease: "easeIn" }}
+          style={
+            {
+              left: `${p.left}%`,
+              background: p.color,
+              animationDuration: `${p.duration}s`,
+              animationDelay: `${p.delay}s`,
+              "--spin": `${p.spin}deg`,
+            } as CSSProperties
+          }
         />
       ))}
     </>

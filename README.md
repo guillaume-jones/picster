@@ -8,7 +8,7 @@ One laptop hosts the room on the big screen; players join from their phones with
 
 - Vite + React + Motion frontend, served as static assets under `/picster`.
 - One Cloudflare Worker (`src/worker/index.ts`) for the API and identity cookie.
-- One Durable Object per room (`src/worker/room.ts`) holding game state, WebSockets (hibernation API) and photos in its SQLite storage. Everything is deleted when the room closes or after an hour idle.
+- One Durable Object per room (`src/worker/room.ts`) holding game state, WebSockets (hibernation API) and photos in its key-value storage. Everything is deleted when the room closes or after about an hour idle.
 - Game rules and the client/server protocol live in `src/shared/game.ts`.
 
 ## Development

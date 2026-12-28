@@ -369,6 +369,29 @@ select {
   inset: 0;
   transform-origin: left;
   transition: background 0.3s;
+  animation: timer-drain linear both;
+}
+
+.timer-hurry {
+  animation: timer-hurry 0.5s infinite;
+}
+
+@keyframes timer-drain {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes timer-hurry {
+  25% {
+    transform: translateX(-4px) rotate(-0.75deg);
+  }
+  50% {
+    transform: translateX(4px) rotate(0.5deg);
+  }
+  75% {
+    transform: translateX(-2px) rotate(0.5deg);
+  }
 }
 
 .timer-big {
@@ -957,6 +980,103 @@ select {
   border-radius: 3px;
   pointer-events: none;
   z-index: 1;
+  animation:
+    confetti-fall ease-in both,
+    confetti-sway ease-in both;
+}
+
+@keyframes confetti-fall {
+  from {
+    translate: 0 -40px;
+  }
+  to {
+    translate: 0 110vh;
+  }
+}
+
+@keyframes confetti-sway {
+  33% {
+    transform: translateX(30px) rotate(calc(var(--spin) / 3));
+  }
+  67% {
+    transform: translateX(-30px) rotate(calc(var(--spin) * 2 / 3));
+  }
+  to {
+    transform: rotate(var(--spin));
+  }
+}
+
+/* Looping motion, kept in CSS so it runs off the main thread */
+.bounce {
+  animation:
+    bounce-y 1.6s ease-in-out infinite,
+    bounce-tilt 1.6s ease-in-out infinite;
+}
+
+@keyframes bounce-y {
+  50% {
+    translate: 0 -24px;
+  }
+}
+
+@keyframes bounce-tilt {
+  33% {
+    rotate: -6deg;
+  }
+  67% {
+    rotate: 6deg;
+  }
+}
+
+.bob {
+  animation: bob 1.4s ease-in-out infinite;
+}
+
+@keyframes bob {
+  50% {
+    translate: 0 -8px;
+  }
+}
+
+.sway {
+  align-self: center;
+  animation: sway 6s ease-in-out infinite;
+}
+
+@keyframes sway {
+  33% {
+    rotate: -2deg;
+  }
+  67% {
+    rotate: 2deg;
+  }
+}
+
+.drumroll {
+  font-size: 56px;
+  animation: drumroll 0.4s ease-in-out infinite;
+}
+
+@keyframes drumroll {
+  from,
+  to {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(4deg) scale(1.05);
+  }
+}
+
+.intro-ring {
+  position: absolute;
+  inset: 0;
+  animation: intro-ring ease-in-out both;
+}
+
+@keyframes intro-ring {
+  to {
+    rotate: 90deg;
+  }
 }
 
 /* Phone */
@@ -1342,5 +1462,16 @@ select {
 @media (prefers-reduced-motion: reduce) {
   .credits-column {
     animation-duration: 0s !important;
+  }
+  .timer-hurry,
+  .bounce,
+  .bob,
+  .sway,
+  .drumroll,
+  .intro-ring {
+    animation: none;
+  }
+  .confetti {
+    display: none;
   }
 }

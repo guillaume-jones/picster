@@ -4,7 +4,7 @@
     "composite": true,
     "tsBuildInfoFile": "./node_modules/.tmp/worker.tsbuildinfo",
     "lib": ["es2024"],
-    "types": []
+    "types": ["vite/types/importMeta.d.ts"]
   },
   "include": ["src/worker", "src/shared", ".cloudflare/types", "cloudflare.config.ts"]
 }

@@ -1,4 +1,3 @@
-import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
 import { CODE_ALPHABET, CODE_LENGTH, CODE_PATTERN, MAX_NAME_LENGTH, PLAYER_COLORS } from "../shared/game";
 import { createRoom, joinRoom, lastRoom, navigate, toJpeg, uploadAvatar, whoami } from "./api";
@@ -64,13 +63,9 @@ export function Landing() {
 
   return (
     <Screen className="landing">
-      <motion.div
-        style={{ alignSelf: "center" }}
-        animate={{ rotate: [0, -2, 2, 0] }}
-        transition={{ repeat: Infinity, duration: 6 }}
-      >
+      <div className="sway">
         <Wordmark size={72} />
-      </motion.div>
+      </div>
       <p className="big center" style={{ display: "block" }}>
         Snap. Guess. Timeline.
       </p>

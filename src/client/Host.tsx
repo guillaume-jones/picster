@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Fragment, useMemo } from "react";
+import { Fragment, useEffect, useMemo } from "react";
 import { renderSVG } from "uqr";
 import {
   BASE,
@@ -44,6 +44,13 @@ export function HostScreens({ room: r }: { room: Room }) {
       : view.phase.startsWith("final-") && view.phase !== "final-reveal"
         ? "final"
         : view.phase;
+
+  useEffect(() => {
+    if (!view.preload) return;
+    const image = new Image();
+    image.src = view.preload;
+    image.decode().catch(() => {});
+  }, [view.preload]);
 
   return (
     <AnimatePresence mode="wait">
@@ -205,11 +212,7 @@ function HostIntro({ view }: { view: View }) {
   const radius = Math.min(innerWidth, innerHeight) * 0.36;
   return (
     <motion.div className="intro" exit={{ scale: 1.6, opacity: 0 }} transition={{ duration: 0.5 }}>
-      <motion.div
-        style={{ position: "absolute", inset: 0 }}
-        animate={{ rotate: 90 }}
-        transition={{ duration: view.duration / 1000, ease: "easeInOut" }}
-      >
+      <div className="intro-ring" style={{ animationDuration: `${view.duration}ms` }}>
         {view.players.map((p, i) => {
           const angle = (i / view.players.length) * Math.PI * 2 - Math.PI / 2;
           const from = rotationFor(p.id, 1) > 0 ? 1 : -1;
@@ -226,7 +229,7 @@ function HostIntro({ view }: { view: View }) {
             </motion.div>
           );
         })}
-      </motion.div>
+      </div>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 20, zIndex: 1 }}>
         <Wordmark size={Math.min(150, radius * 0.38)} delay={0.4 + view.players.length * 0.12} />
         <motion.p
@@ -272,6 +275,7 @@ function HostTurn({ room }: { room: Room }) {
                 key={turn.photo}
                 className="tape"
                 layoutId={turn.photo}
+                layoutDependency={`${view.phase}-${big}-${step}`}
                 card={{ key: turn.photo, photo: turn.photo, date: { y: 0 } }}
                 showDate={false}
                 initial={{ x: "-110vw", rotate: -40 }}
@@ -318,6 +322,7 @@ function SidePanel({ view, step }: { view: View; step: number }) {
   const before = reveal && step < 4 ? view.previousScores : undefined;
   const ranked = rankPlayers(view.players, before);
   if (!reveal) ranked.sort((a, b) => Number(turn.answered.includes(a.id)) - Number(turn.answered.includes(b.id)));
+  const order = `${view.phase}-${ranked.map((p) => p.id)}`;
   return (
     <div className={`side-panel ${view.players.length > 10 ? "compact" : ""}`}>
       {ranked.map((p) => {
@@ -326,7 +331,7 @@ function SidePanel({ view, step }: { view: View; step: number }) {
         const gained = reveal?.gained[p.id] ?? 0;
         const answered = turn.answered.includes(p.id);
         return (
-          <motion.div key={p.id} className="side-player" layout transition={softSpring}>
+          <motion.div key={p.id} className="side-player" layout layoutDependency={order} transition={softSpring}>
             <Avatar
               player={p}
               size={view.players.length > 10 ? 30 : 40}
@@ -418,6 +423,7 @@ function HostTimeline({ view, cards, step }: { view: View; cards: CardView[]; st
                 {hasCard && (
                   <PhotoCard
                     layoutId={reveal.card.photo!}
+                    layoutDependency={step}
                     className="card-new"
                     card={reveal.card}
                     frame={step >= 3 ? frameFor(reveal.card) : "var(--sun)"}
@@ -436,6 +442,7 @@ function HostTimeline({ view, cards, step }: { view: View; cards: CardView[]; st
               {cards[gap] && (
                 <PhotoCard
                   layout
+                  layoutDependency={`${view.phase}-${count}-${step}`}
                   card={cards[gap]}
                   frame={frameFor(cards[gap])}
                   caption={playerById(view, cards[gap].owner)?.name}
@@ -547,11 +554,10 @@ function HostFinal({ room }: { room: Room }) {
               </p>
               <div className="lobby-grid">
                 {view.players.map((p) => (
-                  <motion.div
+                  <div
                     key={p.id}
-                    className="lobby-player"
-                    animate={{ y: [0, -8, 0] }}
-                    transition={{ repeat: Infinity, duration: 1.4, delay: rotationFor(p.id, 0.5) + 0.5 }}
+                    className="lobby-player bob"
+                    style={{ animationDelay: `${rotationFor(p.id, 0.5) + 0.5}s` }}
                   >
                     <Avatar
                       player={p}
@@ -560,7 +566,7 @@ function HostFinal({ room }: { room: Room }) {
                       badge={!!final.progress[p.id] && "done"}
                     />
                     <span className="name">{p.name}</span>
-                  </motion.div>
+                  </div>
                 ))}
               </div>
               <Button variant="ghost" onClick={() => send({ type: "continue" })}>

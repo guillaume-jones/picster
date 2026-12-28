@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE, type ClientMessage, type ServerMessage, type View } from "../shared/game";
 import { ApiError, forgetRoom, whoami } from "./api";
 
-export type Gone = "kicked" | "closed" | "missing";
+export type Gone = "kicked" | "closed" | "left" | "missing";
 
 const HEARTBEAT_MS = 15_000;
 const STALE_MS = 35_000;

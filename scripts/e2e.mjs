@@ -40,6 +40,8 @@ const until = async (fn, label, ms = 15000) => {
   }
 };
 const jpeg = (n) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...Array(200 + n).fill(7)]);
+const THUMB_SIZE = 50;
+const upload = (n) => new Uint8Array([...jpeg(n).slice(0, THUMB_SIZE), ...jpeg(n)]);
 
 const host = await client("host");
 const code = (await (await host.req("/rooms", { method: "POST" })).json()).code;
@@ -89,9 +91,9 @@ assert(
 const photoIds = {};
 for (const [i, p] of players.entries())
   for (let k = 0; k < 4; k++) {
-    const r = await p.req(`/rooms/${code}/photos?y=${2012 + i * 3 + k}&m=${k + 1}`, {
+    const r = await p.req(`/rooms/${code}/photos?y=${2012 + i * 3 + k}&m=${k + 1}&thumb=${THUMB_SIZE}`, {
       method: "POST",
-      body: jpeg(k),
+      body: upload(k),
       headers: { "Content-Type": "image/jpeg" },
     });
     assert(r.ok, `upload ${p.name} #${k}`);
@@ -101,8 +103,25 @@ assert(
   (await players[1].req(`/rooms/${code}/photos/${photoIds.Ann[0]}`)).status === 404,
   "can't see others' photos during upload",
 );
+assert(
+  (await players[1].req(`/rooms/${code}/photos/${photoIds.Ann[0]}?thumb`)).status === 404,
+  "can't see others' thumbnails during upload",
+);
+const ownThumb = await players[0].req(`/rooms/${code}/photos/${photoIds.Ann[0]}?thumb`);
+assert((await ownThumb.arrayBuffer()).byteLength === THUMB_SIZE, "thumbnail split from photo");
 assert((await players[0].req(`/rooms/${code}/photos/${photoIds.Ann[0]}`)).status === 200, "can see own photo");
 await until(() => host.view.phase === "intro", "auto intro after all uploads");
+const upcoming = host.view.preload.replace("/picster/api", "");
+assert((await host.req(upcoming)).status === 200, "host can preload the next photo");
+assert(
+  players.every((p) => p.view.preload === null),
+  "players aren't told the next photo",
+);
+const uploader = players.find((p) => photoIds[p.name].includes(upcoming.split("/").pop()));
+assert(
+  (await players.find((p) => p !== uploader).req(upcoming)).status === 404,
+  "players can't fetch the next photo early",
+);
 await until(() => host.view.phase === "turn", "first turn after intro", 15000);
 
 let turns = 0;
@@ -171,13 +190,25 @@ assert(fs[ann] === 500 && fs[bob] === 0 && fs[cy] === 167, `final scores ${JSON.
 host.send({ type: "continue" });
 await until(() => host.view.phase === "podium", "podium");
 assert(host.view.timeline.filter((c) => c.photo).length === 12, "credits list photos");
-players[0].send({ type: "play-again" });
+players[0].send({ type: "quit" });
+await until(() => players[0].gone === "left", "VIP can leave");
+await until(() => host.view.vipId === players[1].view.you.id, "next player becomes VIP");
+assert(!host.gone && host.view.players.length === 3, "room stays up and podium keeps the player who left");
+players[1].send({ type: "play-again" });
 await until(() => host.view.phase === "lobby", "play again -> lobby");
 assert(
   host.view.players.every((p) => p.score === 0 && p.uploaded === 0),
   "scores and photos reset",
 );
 assert((await players[0].req(`/rooms/${code}/photos/${photoIds.Ann[0]}`)).status === 404, "old photos deleted");
+
+assert(host.view.players.length === 2, "player who left is dropped on play again");
+assert(
+  (await players[0].req(`/rooms/${code}/join`, { method: "POST", body: JSON.stringify({ name: "Ann" }) })).ok,
+  "player who left can rejoin",
+);
+await players[0].connect(code);
+await until(() => host.view.players.length === 3, "rejoined");
 
 // reconnect: drop Bob's socket and reconnect
 players[1].ws.close();
@@ -190,15 +221,20 @@ host.send({ type: "continue" });
 await until(() => host.view.phase === "upload", "upload again");
 for (const p of players)
   for (let k = 0; k < 4; k++)
-    await p.req(`/rooms/${code}/photos?y=2015&m=${k + 1}`, {
+    await p.req(`/rooms/${code}/photos?y=2015&m=${k + 1}&thumb=${THUMB_SIZE}`, {
       method: "POST",
-      body: jpeg(k),
+      body: upload(k),
       headers: { "Content-Type": "image/jpeg" },
     });
 await until(() => host.view.phase === "turn", "turn again", 15000);
 host.send({ type: "quit" });
 await sleep(200);
 assert(host.errors.at(-1) === "Not now", "quit only allowed at podium");
+
+players[2].ws.onclose = (e) => (players[2].closeCode = e.code);
+for (let i = 0; i < 100; i++) players[2].ws.send("{}");
+await until(() => players[2].closeCode === 1008, "message flood disconnected");
+await until(() => !host.gone && host.view, "host unaffected by flood");
 
 // rate limiting with wrong codes
 const attacker = await client("attacker");
@@ -214,5 +250,15 @@ for (let i = 0; i < 40; i++) {
   }
 }
 assert(limited, "join attempts rate limited");
+const statuses = [];
+for (let i = 0; i < 14; i++)
+  statuses.push(
+    ...(await Promise.all(
+      Array.from({ length: 50 }, () =>
+        attacker.req("/rooms/ZZZZZZ/me", { headers: { "CF-Connecting-IP": "203.0.113.1" } }).then((r) => r.status),
+      ),
+    )),
+  );
+assert(statuses.includes(429), "overall API requests rate limited");
 console.log("ALL PASSED");
 process.exit(0);

@@ -33,7 +33,10 @@ import {
 } from "../shared/game";
 
 const IDLE_MS = 60 * 60 * 1000;
+const EXPIRY_STEP_MS = 10 * 60 * 1000;
 const STALE_MS = 60_000;
+const MESSAGE_WINDOW_MS = 10_000;
+const MESSAGES_PER_WINDOW = 60;
 
 interface Player {
   id: string;
@@ -78,7 +81,9 @@ interface State {
     scores: Record<string, number> | null;
   } | null;
   kicked: string[];
+  left: string[];
   expiresAt: number;
+  alarmAt: number;
 }
 
 type Viewer = "host" | string;
@@ -106,16 +111,20 @@ const initialState = (code: string, hostSecret: string): State => ({
   previousScores: {},
   final: null,
   kicked: [],
+  left: [],
   expiresAt: 0,
+  alarmAt: 0,
 });
 
+const fileKey = (id: string) => `file:${id}`;
+const thumbId = (photoId: string) => `${photoId}/thumb`;
 const viewerOf = (ws: WebSocket) => (ws.deserializeAttachment() as Attachment).viewer;
 const notFound: Failure = { error: "Room not found", status: 404 };
 
 export class Room extends DurableObject<Env> {
   state: State | null;
   closing: WebSocket | null = null;
-  alarmAt = 0;
+  traffic = new WeakMap<WebSocket, { count: number; resetAt: number }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -125,7 +134,6 @@ export class Room extends DurableObject<Env> {
 
   create(code: string, hostSecret: string) {
     if (this.state) return false;
-    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, data BLOB NOT NULL)");
     this.state = initialState(code, hostSecret);
     this.save();
     return true;
@@ -163,13 +171,13 @@ export class Room extends DurableObject<Env> {
   setAvatar(secret: string, bytes: ArrayBuffer): { ok: true } | Failure {
     const player = this.state?.players.find((p) => p.secret === secret);
     if (!player) return notFound;
-    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO files (id, data) VALUES (?, ?)", player.id, bytes);
+    this.ctx.storage.kv.put(fileKey(player.id), bytes);
     player.avatarVersion++;
     this.commit();
     return { ok: true };
   }
 
-  addPhoto(secret: string, bytes: ArrayBuffer, date: YM): { id: string } | Failure {
+  addPhoto(secret: string, bytes: ArrayBuffer, thumb: ArrayBuffer, date: YM): { id: string } | Failure {
     const s = this.state;
     const player = s?.players.find((p) => p.secret === secret);
     if (!s || !player) return notFound;
@@ -177,7 +185,8 @@ export class Room extends DurableObject<Env> {
     if (!isValidYM(date, true)) return { error: "Invalid date", status: 400 };
     if (this.uploadedBy(player.id) >= s.perPlayer) return { error: "You've uploaded enough photos", status: 403 };
     const id = randomToken(12);
-    this.ctx.storage.sql.exec("INSERT INTO files (id, data) VALUES (?, ?)", id, bytes);
+    this.ctx.storage.kv.put(fileKey(id), bytes);
+    this.ctx.storage.kv.put(fileKey(thumbId(id)), thumb);
     s.photos.push({ id, owner: player.id, date });
     this.commit();
     return { id };
@@ -194,17 +203,18 @@ export class Room extends DurableObject<Env> {
     return { ok: true };
   }
 
-  getPhoto(secret: string, photoId: string) {
+  getPhoto(secret: string, photoId: string, thumb: boolean) {
     const s = this.state;
     const viewer = this.viewerFor(secret);
     const photo = s?.photos.find((p) => p.id === photoId);
     if (!s || !viewer || !photo) return null;
     const visible =
       photo.owner === viewer ||
+      (viewer === "host" && this.upcomingPhotoId() === photoId) ||
       s.phase === "podium" ||
       s.timeline.some((c) => c.photoId === photoId) ||
       ((s.phase === "show" || s.phase === "turn") && s.order[s.turnIndex] === photoId);
-    return visible ? this.file(photoId) : null;
+    return visible ? this.file(thumb ? thumbId(photoId) : photoId) : null;
   }
 
   getAvatar(secret: string, playerId: string) {
@@ -223,6 +233,7 @@ export class Room extends DurableObject<Env> {
     for (const old of this.ctx.getWebSockets(viewer).slice(0, -2)) old.close(4002, "too many tabs");
     this.ctx.acceptWebSocket(server, [viewer]);
     server.serializeAttachment({ viewer, at: Date.now() } satisfies Attachment);
+    this.state!.left = this.state!.left.filter((id) => id !== viewer);
     if (viewer !== "host") this.resume();
     this.commit();
     return new Response(null, { status: 101, webSocket: client });
@@ -230,7 +241,9 @@ export class Room extends DurableObject<Env> {
 
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const s = this.state;
-    if (!s || typeof raw !== "string" || raw.length > 4096) return;
+    if (!s || ws.readyState !== WebSocket.OPEN) return;
+    if (this.isFlooding(ws)) return ws.close(1008, "too many messages");
+    if (typeof raw !== "string" || raw.length > 4096) return;
     let message: ClientMessage & { step?: number };
     try {
       message = JSON.parse(raw);
@@ -241,6 +254,7 @@ export class Room extends DurableObject<Env> {
     const viewer = viewerOf(ws);
     const fail = this.handle(viewer, message);
     if (fail) return this.send(ws, { type: "error", message: fail });
+    if (!this.state) return;
     const wasPaused = s.paused;
     if (viewer !== "host") this.resume();
     if (message.type === "order" && !message.lock && !wasPaused) this.save();
@@ -257,11 +271,11 @@ export class Room extends DurableObject<Env> {
 
   async alarm() {
     const s = this.state;
-    this.alarmAt = 0;
     if (!s) return;
+    s.alarmAt = 0;
     const now = Date.now();
     if (now >= s.expiresAt) return this.close();
-    if (!s.deadline || now < s.deadline - 50) return this.scheduleAlarm();
+    if (!s.deadline || now < s.deadline - 50) return this.save(false);
     if (!this.connectedPlayers().length) {
       s.paused = true;
       s.deadline = null;
@@ -273,6 +287,16 @@ export class Room extends DurableObject<Env> {
     else if (s.phase === "reveal") this.nextTurn();
     else if (s.phase === "final-order") this.revealFinal();
     this.commit();
+  }
+
+  private isFlooding(ws: WebSocket) {
+    const now = Date.now();
+    let traffic = this.traffic.get(ws);
+    if (!traffic || now >= traffic.resetAt) {
+      traffic = { count: 0, resetAt: now + MESSAGE_WINDOW_MS };
+      this.traffic.set(ws, traffic);
+    }
+    return ++traffic.count > MESSAGES_PER_WINDOW;
   }
 
   private handle(viewer: Viewer, message: ClientMessage): string | null {
@@ -313,7 +337,7 @@ export class Room extends DurableObject<Env> {
         s.kicked.push(target.secret);
         if (s.vipId === target.id) s.vipId = null;
         this.removePhotos((p) => p.owner === target.id);
-        this.ctx.storage.sql.exec("DELETE FROM files WHERE id = ?", target.id);
+        this.ctx.storage.kv.delete(fileKey(target.id));
         for (const ws of this.ctx.getWebSockets(target.id)) {
           this.send(ws, { type: "gone", reason: "kicked" });
           ws.close(4001, "kicked");
@@ -371,19 +395,29 @@ export class Room extends DurableObject<Env> {
       case "play-again": {
         if (!isController || s.phase !== "podium") return "Not now";
         this.removePhotos(() => true);
+        for (const id of s.left) this.ctx.storage.kv.delete(fileKey(id));
         this.state = {
           ...initialState(s.code, s.hostSecret),
           step: s.step + 1,
-          players: s.players.map((p) => ({ ...p, score: 0 })),
+          players: s.players.filter((p) => !s.left.includes(p.id)).map((p) => ({ ...p, score: 0 })),
           vipId: s.vipId,
           kicked: s.kicked,
+          alarmAt: s.alarmAt,
         };
         return null;
       }
 
       case "quit": {
         if (!isController || s.phase !== "podium") return "Not now";
-        this.close();
+        if (viewer === "host") {
+          this.close();
+          return null;
+        }
+        s.left.push(viewer);
+        for (const socket of this.ctx.getWebSockets(viewer)) {
+          this.send(socket, { type: "gone", reason: "left" });
+          socket.close(4003, "left");
+        }
         return null;
       }
     }
@@ -532,13 +566,18 @@ export class Room extends DurableObject<Env> {
     return s.photos.find((p) => p.id === s.order[s.turnIndex]);
   }
 
+  private upcomingPhotoId() {
+    const { phase, order, turnIndex } = this.state!;
+    if (phase === "intro") return order[turnIndex];
+    if (phase === "reveal") return order[turnIndex + 1];
+  }
+
   private uploadedBy(playerId: string) {
     return this.state!.photos.filter((p) => p.owner === playerId).length;
   }
 
   private file(id: string) {
-    return this.ctx.storage.sql.exec<{ data: ArrayBuffer }>("SELECT data FROM files WHERE id = ?", id).toArray()[0]
-      ?.data;
+    return this.ctx.storage.kv.get<ArrayBuffer>(fileKey(id));
   }
 
   private disconnected(ws: WebSocket) {
@@ -575,7 +614,10 @@ export class Room extends DurableObject<Env> {
 
   private removePhotos(predicate: (p: Photo) => boolean) {
     const s = this.state!;
-    for (const p of s.photos.filter(predicate)) this.ctx.storage.sql.exec("DELETE FROM files WHERE id = ?", p.id);
+    for (const p of s.photos.filter(predicate)) {
+      this.ctx.storage.kv.delete(fileKey(p.id));
+      this.ctx.storage.kv.delete(fileKey(thumbId(p.id)));
+    }
     s.photos = s.photos.filter((p) => !predicate(p));
   }
 
@@ -592,16 +634,16 @@ export class Room extends DurableObject<Env> {
   private save(touch = true) {
     const s = this.state;
     if (!s) return;
-    if (touch) s.expiresAt = Date.now() + IDLE_MS;
-    this.ctx.storage.kv.put("state", s);
+    if (touch) s.expiresAt = Math.ceil((Date.now() + IDLE_MS) / EXPIRY_STEP_MS) * EXPIRY_STEP_MS;
     this.scheduleAlarm();
+    this.ctx.storage.kv.put("state", s);
   }
 
   private scheduleAlarm() {
     const s = this.state!;
     const at = Math.min(s.deadline ?? Infinity, s.expiresAt);
-    if (at === this.alarmAt) return;
-    this.alarmAt = at;
+    if (at === s.alarmAt) return;
+    s.alarmAt = at;
     void this.ctx.storage.setAlarm(at);
   }
 
@@ -631,6 +673,7 @@ export class Room extends DurableObject<Env> {
       owner: c.photoId && (owners.get(c.photoId) ?? null),
     });
     const current = this.currentPhoto();
+    const upcoming = this.upcomingPhotoId();
     const final = s.final;
     const shared = {
       code: s.code,
@@ -666,6 +709,7 @@ export class Room extends DurableObject<Env> {
       const viewer = viewerOf(ws);
       const view: View = {
         ...shared,
+        preload: viewer === "host" && upcoming ? photoUrl(upcoming) : null,
         you: viewer === "host" ? { kind: "host" } : { kind: "player", id: viewer },
         myPhotos: s.photos
           .filter((p) => p.owner === viewer)
