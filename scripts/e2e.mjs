@@ -138,7 +138,7 @@ while (["show", "turn"].includes(host.view.phase)) {
     `turn ${index}: current photo visible`,
   );
   for (const p of players) {
-    await until(() => p.view.turn?.index === index, "phone synced");
+    await until(() => p.view.phase === "turn" && p.view.turn.index === index, "phone synced");
     if (p.view.turn.mine) p.send({ type: "gift", playerId: players.find((o) => o !== p).view.you.id });
     else {
       p.send({ type: "answer", gap: Math.floor(Math.random() * (p.view.timeline.length + 1)) });

@@ -66,9 +66,6 @@ export function Landing() {
       <div className="sway">
         <Wordmark size={72} />
       </div>
-      <p className="big center" style={{ display: "block" }}>
-        Snap. Guess. Timeline.
-      </p>
 
       {resume && (
         <Button variant="mint" onClick={() => navigate(`/${resume}`)}>

@@ -5,10 +5,10 @@
   "scripts": {
     "dev": "vite",
     "dev:phone": "vite --host",
-    "build": "tsc -b && vite build",
+    "build": "npm run types && tsc -b && vite build",
     "preview": "vite preview",
-    "deploy": "tsc -b && cf deploy",
-    "types": "wrangler types"
+    "deploy": "npm run types && tsc -b && cf deploy",
+    "types": "cf workers types"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^6.0.0",
