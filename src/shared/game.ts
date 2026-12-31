@@ -12,8 +12,8 @@ export const MAX_PHOTO_BYTES = 1_500_000;
 export const MAX_AVATAR_BYTES = 200_000;
 export const MAX_THUMB_BYTES = 60_000;
 
-export const SHOW_MS = 4_000;
-export const turnMs = (index: number) => 10_000 + Math.round((index * 2_000) / 3);
+export const SHOW_MS = 5_000;
+export const turnMs = (index: number) => 14_000 + Math.round((index * 2_500) / 3);
 export const REVEAL_MS = 9_000;
 export const INTRO_MS = 6_500;
 export const PLACE_POINTS = 100;
@@ -167,7 +167,7 @@ export interface View {
     photo: string;
     mine: boolean;
     answered: string[];
-    myAnswer: { gap: number; guess: string | null } | null;
+    myAnswer: { gap: number; guess?: string | null } | null;
     myGift: string | null;
   } | null;
   reveal: {
@@ -194,7 +194,8 @@ export interface View {
 export type ClientMessage =
   | { type: "continue" }
   | { type: "kick"; playerId: string }
-  | { type: "answer"; gap: number; guess: string | null }
+  | { type: "answer"; gap: number }
+  | { type: "guess"; playerId: string | null }
   | { type: "gift"; playerId: string }
   | { type: "final-answer"; question: number; date: YM | null }
   | { type: "order"; order: string[]; lock: boolean }

@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   GIFT_POINTS,
+  GUESS_POINTS,
   MIN_PHOTOS,
   MIN_PLAYERS,
   formatYM,
@@ -125,8 +126,73 @@ interface Pending {
   blob: Blob;
   thumb: Blob;
   url: string;
+  fullUrl: string;
   date: Partial<YM>;
   found: boolean;
+}
+
+function UploadPhoto({
+  thumb,
+  full,
+  expanded,
+  onToggle,
+}: {
+  thumb: string;
+  full: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const toggle = async () => {
+    if (!expanded) {
+      const image = new Image();
+      image.src = full;
+      await image.decode().catch(() => {});
+    }
+    onToggle();
+  };
+  return (
+    <button
+      className={`upload-photo ${expanded ? "expanded" : ""}`}
+      aria-label={expanded ? "Shrink photo" : "Enlarge photo"}
+      aria-expanded={expanded}
+      onClick={toggle}
+    >
+      <motion.img layout src={expanded ? full : thumb} alt="" style={{ borderRadius: 12 }} transition={spring} />
+    </button>
+  );
+}
+
+function ConfirmRemove({
+  question,
+  disabled,
+  onConfirm,
+  onCancel,
+}: {
+  question: string;
+  disabled?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <motion.div
+      className="confirm-remove"
+      role="alertdialog"
+      aria-label={question}
+      initial={{ scale: 0.7, opacity: 0 }}
+      animate={{ scale: 1, opacity: 1 }}
+      transition={spring}
+    >
+      <b>{question}</b>
+      <div>
+        <Button variant="ghost" onClick={onCancel}>
+          Keep
+        </Button>
+        <Button disabled={disabled} style={{ background: "var(--tomato)" }} onClick={onConfirm}>
+          Remove
+        </Button>
+      </div>
+    </motion.div>
+  );
 }
 
 function PhoneUpload({ room, me }: Props) {
@@ -134,6 +200,10 @@ function PhoneUpload({ room, me }: Props) {
   const [pending, setPending] = useState<Pending[]>([]);
   const [processing, setProcessing] = useState(0);
   const [sending, setSending] = useState(false);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const toggleExpanded = (key: string) => setExpanded((current) => (current === key ? null : key));
+  const photoCount = view.myPhotos.length + pending.length;
   const remaining = view.perPlayer - view.myPhotos.length - pending.length - processing;
   const waitingOn = view.players.filter((p) => p.uploaded < view.perPlayer && p.id !== me.id).length;
 
@@ -146,7 +216,15 @@ function PhoneUpload({ room, me }: Props) {
         const thumb = await toJpeg(blob, 256, true);
         setPending((list) => [
           ...list,
-          { key: randomToken(8), blob, thumb, url: URL.createObjectURL(thumb), date: date ?? {}, found: !!date },
+          {
+            key: randomToken(8),
+            blob,
+            thumb,
+            url: URL.createObjectURL(thumb),
+            fullUrl: URL.createObjectURL(blob),
+            date: date ?? {},
+            found: !!date,
+          },
         ]);
       } catch {
         setError("Couldn't read one of those photos");
@@ -170,19 +248,34 @@ function PhoneUpload({ room, me }: Props) {
     setSending(false);
   };
 
+  const clearAll = async () => {
+    setConfirming(null);
+    setPending([]);
+    try {
+      await Promise.all(view.myPhotos.map((photo) => deletePhoto(view.code, photo.id)));
+    } catch {
+      setError("Couldn't remove all of them");
+    }
+  };
+
   const allDated = pending.every((p) => isValidYM(p.date, true));
   const done = view.myPhotos.length >= view.perPlayer;
 
   return (
     <Screen className="phone">
-      <h2>{done ? "All set!" : `Pick ${view.perPlayer} photo${view.perPlayer > 1 ? "s" : ""}`}</h2>
-      <p className="muted">
-        {done
-          ? waitingOn
-            ? `Waiting on ${waitingOn} more…`
-            : "Starting…"
-          : "Scroll back through your camera roll. Funny, weird and old is best. Check the date's right."}
-      </p>
+      {done ? (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+          <h2>All set!</h2>
+          <span className="muted">
+            {waitingOn ? `Waiting on ${waitingOn} other${waitingOn > 1 ? "s" : ""}…` : "Starting…"}
+          </span>
+        </div>
+      ) : (
+        <>
+          <h2>{`Pick ${view.perPlayer} photo${view.perPlayer > 1 ? "s" : ""}`}</h2>
+          <p className="muted">Be sure to scroll back to grab some old ones!</p>
+        </>
+      )}
 
       <AnimatePresence mode="popLayout">
         {view.myPhotos.map((photo) => (
@@ -190,23 +283,41 @@ function PhoneUpload({ room, me }: Props) {
             key={photo.id}
             layout
             className="upload-card"
+            style={{ borderRadius: 18 }}
             initial={{ scale: 0.8, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ x: 400, opacity: 0 }}
             transition={spring}
           >
-            <img src={thumbUrl(photo.url)} alt="" />
-            <div className="body">
-              <b style={{ fontSize: 22 }}>{formatYM(photo.date)}</b>
+            <UploadPhoto
+              thumb={thumbUrl(photo.url)}
+              full={photo.url}
+              expanded={expanded === photo.id}
+              onToggle={() => toggleExpanded(photo.id)}
+            />
+            <motion.div layout="position" transition={spring}>
+              <b style={{ display: "block", fontSize: 22 }}>{formatYM(photo.date)}</b>
               <span className="muted">Sent ✓</span>
-            </div>
-            <button
+            </motion.div>
+            <motion.button
+              layout="position"
+              transition={spring}
               className="icon-btn"
               aria-label="Remove"
-              onClick={() => deletePhoto(view.code, photo.id).catch(() => setError("Couldn't remove it"))}
+              onClick={() => setConfirming(photo.id)}
             >
               ✕
-            </button>
+            </motion.button>
+            {confirming === photo.id && (
+              <ConfirmRemove
+                question="Remove this photo?"
+                onCancel={() => setConfirming(null)}
+                onConfirm={() => {
+                  setConfirming(null);
+                  deletePhoto(view.code, photo.id).catch(() => setError("Couldn't remove it"));
+                }}
+              />
+            )}
           </motion.div>
         ))}
         {pending.map((item) => (
@@ -214,32 +325,53 @@ function PhoneUpload({ room, me }: Props) {
             key={item.key}
             layout
             className="upload-card"
+            style={{ borderRadius: 18 }}
             initial={{ y: 60, opacity: 0, rotate: rotationFor(item.key, 6) }}
             animate={{ y: 0, opacity: 1, rotate: 0 }}
-            exit={{ y: -400, opacity: 0, rotate: -20 }}
+            exit={{ x: 400, opacity: 0, rotate: 10 }}
             transition={spring}
           >
-            <img src={item.url} alt="" />
-            <span className="muted" style={{ flex: 1, paddingRight: 36 }}>
+            <UploadPhoto
+              thumb={item.url}
+              full={item.fullUrl}
+              expanded={expanded === item.key}
+              onToggle={() => toggleExpanded(item.key)}
+            />
+            <motion.span layout="position" transition={spring} className="muted" style={{ flex: 1, paddingRight: 36 }}>
               {item.found ? "Date from the photo. Fix it if wrong" : "No date found. When was it taken?"}
-            </span>
-            <div className="body">
+            </motion.span>
+            <motion.div layout="position" transition={spring} className="body">
               <DatePicker
                 value={item.date}
                 monthOptional={false}
                 onChange={(date) => setPending((list) => list.map((p) => (p.key === item.key ? { ...p, date } : p)))}
               />
-            </div>
-            <button
+            </motion.div>
+            <motion.button
+              layout="position"
+              transition={spring}
               className="icon-btn"
               aria-label="Remove"
               onClick={() => setPending((list) => list.filter((p) => p !== item))}
             >
               ✕
-            </button>
+            </motion.button>
           </motion.div>
         ))}
       </AnimatePresence>
+      {photoCount > 1 &&
+        (confirming === "all" ? (
+          <ConfirmRemove
+            question={`Remove all ${photoCount} photos?`}
+            disabled={sending || processing > 0}
+            onCancel={() => setConfirming(null)}
+            onConfirm={clearAll}
+          />
+        ) : (
+          <button className="clear-all" disabled={sending || processing > 0} onClick={() => setConfirming("all")}>
+            Clear all
+          </button>
+        ))}
       {processing > 0 && (
         <p className="muted center">
           Shrinking {processing} photo{processing > 1 ? "s" : ""}…
@@ -252,11 +384,7 @@ function PhoneUpload({ room, me }: Props) {
             className={`btn ${pending.length ? "btn-ghost" : "btn-sun"} btn-block`}
             style={{ textAlign: "center" }}
           >
-            {view.myPhotos.length + pending.length
-              ? `Pick ${remaining} more`
-              : view.perPlayer === 1
-                ? "Choose a photo"
-                : "Choose photos"}
+            {photoCount ? `Pick ${remaining} more` : view.perPlayer === 1 ? "Choose a photo" : "Choose photos"}
             <input
               type="file"
               accept="image/*"
@@ -283,9 +411,23 @@ function PhoneUpload({ room, me }: Props) {
 
 const LOCKED_LINES = ["Locked in. Poker face.", "Bold choice.", "Sealed. No take-backs.", "Locked in. Act natural."];
 
+function PlayerChips({ players, onPick }: { players: PlayerView[]; onPick: (id: string) => void }) {
+  return (
+    <div className="chips">
+      {players.map((p) => (
+        <button key={p.id} className="chip" onClick={() => onPick(p.id)}>
+          <Avatar player={p} size={56} />
+          <span>{p.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function LockedIn({ room, me }: Props) {
-  const { view } = room;
+  const { view, send } = room;
   const turn = view.turn!;
+  const guessing = turn.myAnswer && turn.myAnswer.guess === undefined;
   const guess = playerById(view, turn.myAnswer?.guess ?? null);
   const gift = playerById(view, turn.myGift);
   const gap = turn.myAnswer?.gap;
@@ -300,18 +442,33 @@ function LockedIn({ room, me }: Props) {
           ? `Before ${formatYM(after.date)}`
           : null;
   return (
-    <LookUp me={me} text={LOCKED_LINES[turn.index % LOCKED_LINES.length]}>
+    <LookUp me={me} text={guessing ? "Who took it?" : LOCKED_LINES[turn.index % LOCKED_LINES.length]}>
       {where && <p className="big">{where}</p>}
-      <p className="muted">
-        {gift
-          ? `${gift.name} gets your ${GIFT_POINTS} points`
-          : guess
-            ? `You think ${guess.name} took it`
-            : "No uploader guess this time"}
-      </p>
-      <p className="muted">
-        {turn.answered.length}/{view.players.length} locked in
-      </p>
+      {guessing ? (
+        <>
+          <p className="muted">{GUESS_POINTS} bonus points if you're right</p>
+          <PlayerChips
+            players={view.players.filter((p) => p.id !== me.id)}
+            onPick={(playerId) => send({ type: "guess", playerId })}
+          />
+          <Button variant="ghost" onClick={() => send({ type: "guess", playerId: null })}>
+            No idea
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="muted">
+            {gift
+              ? `${gift.name} gets your ${GIFT_POINTS} points`
+              : guess
+                ? `You think ${guess.name} took it`
+                : "No uploader guess this time"}
+          </p>
+          <p className="muted">
+            {turn.answered.length}/{view.players.length} locked in
+          </p>
+        </>
+      )}
       <TimerBar room={room} />
     </LookUp>
   );
@@ -322,11 +479,8 @@ function Place({ room, me }: Props) {
   const turn = view.turn!;
   const cards = view.timeline;
   const thumb = thumbUrl(turn.photo);
-  const [gap, setGap] = useState<number | null>(null);
-  const [guess, setGuess] = useState<string | null>(null);
   const [zoomed, setZoomed] = useState(false);
   const middle = useRef<HTMLButtonElement>(null);
-  const others = view.players.filter((p) => p.id !== me.id);
 
   useEffect(() => {
     const box = middle.current?.getBoundingClientRect();
@@ -346,9 +500,9 @@ function Place({ room, me }: Props) {
             transition={spring}
           />
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <b className="place-title">Where does it go?</b>
+            <b className="place-title">{turn.mine ? "It's your photo!" : "Where does it go?"}</b>
             <span className="muted">
-              {turn.mine ? "It's yours. Pretend to place it" : `Photo ${turn.index + 1} of ${turn.total} · tap to zoom`}
+              Photo {turn.index + 1} of {turn.total} · tap to zoom
             </span>
           </div>
         </div>
@@ -359,78 +513,42 @@ function Place({ room, me }: Props) {
       <div className="phone-timeline">
         {Array.from({ length: cards.length + 1 }, (_, g) => (
           <Fragment key={`${g}-${cards[g]?.key ?? "end"}`}>
-            <motion.button
-              ref={g === Math.floor(cards.length / 2) ? middle : undefined}
-              layout
-              layoutDependency={gap}
-              transition={spring}
-              className={`slot ${gap === g ? "selected" : ""}`}
-              onClick={() => setGap(g)}
-              aria-label="Place it here"
-            >
-              {gap === g ? (
-                <>
-                  <motion.img layoutId="placing" layoutDependency={gap} src={thumb} alt="" transition={spring} />
-                  Here!
-                </>
-              ) : (
+            {!turn.mine && (
+              <button
+                ref={g === Math.floor(cards.length / 2) ? middle : undefined}
+                className="slot"
+                onClick={() => send({ type: "answer", gap: g })}
+                aria-label="Place it here"
+              >
                 <span className="slot-pin">+</span>
-              )}
-            </motion.button>
+              </button>
+            )}
             {cards[g] && (
-              <motion.div layout layoutDependency={gap} transition={spring} className="phone-card">
+              <div className="phone-card">
                 {cards[g].photo ? (
                   <img src={thumbUrl(cards[g].photo!)} alt="" loading="lazy" decoding="async" />
                 ) : (
                   <div className="thumb-start">start</div>
                 )}
                 <span className="phone-date">{formatYM(cards[g].date)}</span>
-              </motion.div>
+              </div>
             )}
           </Fragment>
         ))}
       </div>
       <div className="timeline-end">↓ Later</div>
 
-      <div className="sticky-bottom">
-        {(turn.mine || gap !== null) && (
-          <>
-            <b>
-              {turn.mine ? `Give ${GIFT_POINTS} points to someone` : "Who took it?"}{" "}
-              <span className="muted">{turn.mine ? "Anyone you like" : "Bonus, optional"}</span>
-            </b>
-            <div className="chips">
-              {others.map((p) => (
-                <button
-                  key={p.id}
-                  className={`chip ${guess === p.id ? "selected" : ""}`}
-                  onClick={() => setGuess(guess === p.id ? null : p.id)}
-                >
-                  <Avatar player={p} size={42} />
-                  <span>{p.name}</span>
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-        {turn.mine ? (
-          <Button
-            className="btn-block"
-            disabled={!guess}
-            onClick={() => guess && send({ type: "gift", playerId: guess })}
-          >
-            {guess ? "Lock it in" : "Pick someone first"}
-          </Button>
-        ) : (
-          <Button
-            className="btn-block"
-            disabled={gap === null}
-            onClick={() => gap !== null && send({ type: "answer", gap, guess })}
-          >
-            {gap === null ? "Tap a spot first" : "Lock it in"}
-          </Button>
-        )}
-      </div>
+      {turn.mine && (
+        <div className="sticky-bottom">
+          <b>
+            Give {GIFT_POINTS} points to someone <span className="muted">Anyone you like</span>
+          </b>
+          <PlayerChips
+            players={view.players.filter((p) => p.id !== me.id)}
+            onPick={(playerId) => send({ type: "gift", playerId })}
+          />
+        </div>
+      )}
 
       <AnimatePresence>
         {zoomed && (
@@ -558,7 +676,7 @@ function FinalQuestion({ room, me }: Props) {
   const index = final.myAnswers.length;
   const question = final.question;
   const [date, setDate] = useState<Partial<YM>>({});
-  const previous = final.myAnswers[index - 1];
+  const isBackup = final.myAnswers.some((a) => a !== "skip");
 
   const answer = (value: YM | null) => {
     send({ type: "final-answer", question: index, date: value });
@@ -568,7 +686,7 @@ function FinalQuestion({ room, me }: Props) {
   if (!question)
     return (
       <LookUp me={me} text="Waiting for everyone…">
-        <VipButton room={room}>Stop waiting, pick a question</VipButton>
+        <VipButton room={room}>Start round without waiting for others</VipButton>
       </LookUp>
     );
   return (
@@ -582,21 +700,23 @@ function FinalQuestion({ room, me }: Props) {
           exit={{ x: -300, opacity: 0, rotate: -6 }}
           transition={spring}
         >
-          <span className="muted">
-            {index === 0
-              ? "Final round · everyone answers"
-              : previous === "skip"
-                ? "No worries, try this one"
-                : "Got it! Here's a backup in case someone skips"}
-          </span>
-          <h2 style={{ fontSize: 40 }}>{question}</h2>
+          {isBackup ? (
+            <>
+              <div className="got-answer">Got your answer ✓</div>
+              <hr />
+              <b style={{ fontSize: 20, color: "var(--sun)" }}>Backup, in case someone skips</b>
+            </>
+          ) : (
+            index > 0 && <span className="muted">No worries, try this one</span>
+          )}
+          <h2 style={{ fontSize: isBackup ? 30 : 40 }}>{question}</h2>
           <DatePicker value={date} onChange={setDate} monthOptional />
           <div className="sticky-bottom" style={{ marginTop: "auto" }}>
             <Button className="btn-block" disabled={!isValidYM(date, false)} onClick={() => answer(date as YM)}>
               That's my answer
             </Button>
             <Button className="btn-block" variant="ghost" onClick={() => answer(null)}>
-              Never happened, skip
+              Never happened to me, skip
             </Button>
           </div>
         </motion.div>

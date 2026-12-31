@@ -6,6 +6,7 @@ import {
   MAX_PLAYERS,
   MIN_PHOTOS,
   MIN_PLAYERS,
+  SHOW_MS,
   compareYM,
   formatYM,
   type CardView,
@@ -34,7 +35,10 @@ import {
 } from "./ui";
 import type { Room } from "./useRoom";
 
-const joinHost = `${location.host}${BASE}`;
+const lanOrigin = document.querySelector<HTMLMetaElement>('meta[name="lan-origin"]')?.content;
+const joinOrigin = (location.hostname === "localhost" && lanOrigin) || location.origin;
+const joinHost = `${new URL(joinOrigin).host}${BASE}`;
+const floatStyle = (i: number) => ({ animationDuration: `${9 + (i % 3)}s`, animationDelay: `${i * -2.9}s` });
 
 export function HostScreens({ room: r }: { room: Room }) {
   const { view } = r;
@@ -97,7 +101,7 @@ function CodeTiles({ code }: { code: string }) {
 
 function HostLobby({ room }: { room: Room }) {
   const { view, send } = room;
-  const joinUrl = `${location.origin}${BASE}/?code=${view.code}`;
+  const joinUrl = `${joinOrigin}${BASE}/?code=${view.code}`;
   const qr = useMemo(() => renderSVG(joinUrl, { border: 1, blackColor: "#1b1036", whiteColor: "#fff4dc" }), [joinUrl]);
   const enough = view.players.length >= MIN_PLAYERS;
   const size = view.players.length > 10 ? (innerHeight < 800 ? 56 : 72) : 96;
@@ -171,11 +175,20 @@ function HostUpload({ room }: { room: Room }) {
   return (
     <Screen className="host">
       <Header view={view} />
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 18, textAlign: "center" }}>
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 18,
+          marginTop: 36,
+          textAlign: "center",
+        }}
+      >
         <motion.h2 initial={{ scale: 0.6 }} animate={{ scale: 1 }} transition={spring} style={{ fontSize: 64 }}>
           Pick {view.perPlayer} photo{view.perPlayer > 1 ? "s" : ""} from your camera roll
         </motion.h2>
-        <p className="big muted">The older and weirder, the better. Don't let anyone see!</p>
+        <p className="big muted">Don't let anyone see!</p>
       </div>
       <div className="lobby-grid" style={{ flex: 1, alignContent: "center" }}>
         {view.players.map((p, i) => {
@@ -183,7 +196,8 @@ function HostUpload({ room }: { room: Room }) {
           return (
             <motion.div
               key={p.id}
-              className="lobby-player"
+              className="lobby-player float"
+              style={floatStyle(i)}
               initial={{ y: 100, opacity: 0 }}
               animate={done ? { y: [0, -30, 0], opacity: 1, scale: 1.08 } : { y: 0, opacity: 1, scale: 1 }}
               transition={{ ...spring, delay: done ? 0 : i * 0.05 }}
@@ -251,7 +265,7 @@ function HostTurn({ room }: { room: Room }) {
   const reveal = view.reveal;
   const revealStep = useSteps([900, 2300, 3800, 5200], reveal?.card.key);
   const step = reveal ? revealStep : 0;
-  const settled = useSteps([2800], turn.photo) > 0;
+  const settled = useSteps([SHOW_MS - 1200], turn.photo) > 0;
   const big = view.phase === "show" && !settled;
 
   const owner = reveal ? playerById(view, reveal.card.owner) : undefined;
@@ -469,7 +483,7 @@ function HostLeaderboard({ room }: { room: Room }) {
         transition={spring}
         style={{ fontSize: "clamp(40px, 7vh, 72px)" }}
       >
-        Halftime standings
+        Round one standings
       </motion.h2>
       <Leaderboard view={view} />
       <Button onClick={() => send({ type: "continue" })} style={{ fontSize: 26 }}>
@@ -545,20 +559,13 @@ function HostFinal({ room }: { room: Room }) {
                 initial={{ scale: 3, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
                 transition={spring}
-                style={{ fontSize: 80 }}
+                style={{ fontSize: 64 }}
               >
-                Who did it first?
+                Answer the question on your phone
               </motion.h2>
-              <p className="big muted" style={{ maxWidth: 900 }}>
-                Answer the question on your phone. Never happened to you? Skip it and we'll try another.
-              </p>
               <div className="lobby-grid">
-                {view.players.map((p) => (
-                  <div
-                    key={p.id}
-                    className="lobby-player bob"
-                    style={{ animationDelay: `${rotationFor(p.id, 0.5) + 0.5}s` }}
-                  >
+                {view.players.map((p, i) => (
+                  <div key={p.id} className="lobby-player float" style={floatStyle(i)}>
                     <Avatar
                       player={p}
                       size={view.players.length > 10 ? 64 : 84}
@@ -570,7 +577,7 @@ function HostFinal({ room }: { room: Room }) {
                 ))}
               </div>
               <Button variant="ghost" onClick={() => send({ type: "continue" })}>
-                Stop waiting, pick a question
+                Start round without waiting for others
               </Button>
             </motion.div>
           )}
@@ -669,6 +676,8 @@ function HostPodium({ room }: { room: Room }) {
               transition={{ ...softSpring, delay: delays[i] }}
             >
               <motion.div
+                className="float"
+                style={floatStyle(i)}
                 initial={{ scale: 0 }}
                 animate={{ scale: i === 1 ? [0, 1.4, 1.1] : 1 }}
                 transition={{ ...spring, delay: delays[i] + 0.4 }}

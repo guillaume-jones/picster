@@ -65,7 +65,7 @@ interface State {
   order: string[];
   turnIndex: number;
   timeline: { date: YM; photoId: string | null }[];
-  answers: Record<string, { gap: number; guess: string | null; at: number }>;
+  answers: Record<string, { gap: number; guess?: string | null; at: number }>;
   deadline: number | null;
   duration: number;
   paused: boolean;
@@ -349,18 +349,27 @@ export class Room extends DurableObject<Env> {
         const photo = this.currentPhoto();
         if (s.phase !== "turn" || !player || !photo) return "That turn is over";
         if (photo.owner === player.id) return "That's your own photo";
-        if (s.answers[player.id]) return "Already locked in";
-        const { gap, guess } = message;
+        if (s.answers[player.id]) return null;
+        const { gap } = message;
         if (!Number.isInteger(gap) || gap < 0 || gap > s.timeline.length) return "Invalid spot";
+        s.answers[player.id] = { gap, at: Date.now() };
+        return null;
+      }
+
+      case "guess": {
+        const answer = player && s.answers[player.id];
+        if (s.phase !== "turn" || !answer) return "That turn is over";
+        if (answer.guess !== undefined) return null;
+        const guess = message.playerId;
         if (guess !== null && (guess === player.id || !s.players.some((p) => p.id === guess))) return "Invalid guess";
-        s.answers[player.id] = { gap, guess, at: Date.now() };
+        answer.guess = guess;
         return null;
       }
 
       case "gift": {
         if (s.phase !== "turn" || !player) return "That turn is over";
         if (this.currentPhoto()?.owner !== player.id) return "Not your photo";
-        if (s.gift) return "Already gifted";
+        if (s.gift) return null;
         if (message.playerId === player.id || !s.players.some((p) => p.id === message.playerId))
           return "Invalid player";
         s.gift = message.playerId;
@@ -428,14 +437,14 @@ export class Room extends DurableObject<Env> {
     const s = this.state!;
     const connected = this.connectedPlayers();
     const open = new Set(this.openSockets().map(viewerOf));
-    if (!s.vipId || !open.has(s.vipId)) s.vipId = s.players.find((p) => open.has(p.id))?.id ?? s.vipId;
+    s.vipId = s.players.find((p) => open.has(p.id))?.id ?? s.vipId;
     const owner = this.currentPhoto()?.owner;
     if (s.phase === "upload" && s.players.length && s.players.every((p) => this.uploadedBy(p.id) >= s.perPlayer))
       this.startGame();
     else if (
       s.phase === "turn" &&
       connected.length &&
-      connected.every((p) => (p.id === owner ? s.gift : s.answers[p.id]))
+      connected.every((p) => (p.id === owner ? s.gift : s.answers[p.id]?.guess !== undefined))
     )
       this.revealTurn();
     else if (s.phase === "final-questions") this.resolveFinal(false, connected);
@@ -512,6 +521,7 @@ export class Room extends DurableObject<Env> {
   private nextTurn() {
     const s = this.state!;
     s.turnIndex++;
+    s.timeline = s.timeline.filter((c) => c.photoId);
     if (s.turnIndex < s.order.length) return this.startTurn();
     s.reveal = null;
     this.setPhase("leaderboard");
@@ -700,7 +710,8 @@ export class Room extends DurableObject<Env> {
           ? { ...s.reveal, card: card(s.timeline[s.reveal.insertedAt]), gift: s.gift }
           : null,
     };
-    const answered = current ? [...Object.keys(s.answers), ...(s.gift ? [current.owner] : [])].sort() : [];
+    const guessed = Object.keys(s.answers).filter((id) => s.answers[id].guess !== undefined);
+    const answered = current ? [...guessed, ...(s.gift ? [current.owner] : [])].sort() : [];
     const progress = final && Object.fromEntries(s.players.map((p) => [p.id, final.answers[p.id]?.length ?? 0]));
     const chosen =
       final?.chosen != null ? { question: FINAL_QUESTIONS[final.chosen], players: Object.keys(final.dates) } : null;

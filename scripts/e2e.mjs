@@ -21,12 +21,15 @@ async function client(name) {
       });
       c.ws = ws;
       ws.onmessage = (e) => {
+        if (e.data === "pong") return;
         const m = JSON.parse(e.data);
         if (m.type === "state") c.view = m.view;
         else if (m.type === "error") c.errors.push(m.message);
         else c.gone = m.reason;
       };
       ws.onopen = () => resolve();
+      const heartbeat = setInterval(() => ws.send("ping"), 20000);
+      ws.onclose = () => clearInterval(heartbeat);
       ws.onerror = (e) => reject(new Error("ws error " + name));
     });
   c.send = (msg) => c.ws.send(JSON.stringify({ ...msg, step: c.view.step }));
@@ -126,9 +129,10 @@ await until(() => host.view.phase === "turn", "first turn after intro", 15000);
 
 let turns = 0;
 while (["show", "turn"].includes(host.view.phase)) {
-  await until(() => host.view.phase === "turn", "placement after preview", 5000);
-  assert(host.view.duration === 10000 + Math.round((host.view.turn.index * 2000) / 3), "turn timer scales");
+  await until(() => host.view.phase === "turn", "placement after preview", 7000);
+  assert(host.view.duration === 14000 + Math.round((host.view.turn.index * 2500) / 3), "turn timer scales");
   const index = host.view.turn.index;
+  assert(host.view.timeline.length === Math.max(1, index), "start card only on the first turn");
   const url = host.view.turn.photo;
   assert(
     (await players[0].req(url.replace("/picster/api", ""))).status === 200,
@@ -137,12 +141,10 @@ while (["show", "turn"].includes(host.view.phase)) {
   for (const p of players) {
     await until(() => p.view.turn?.index === index, "phone synced");
     if (p.view.turn.mine) p.send({ type: "gift", playerId: players.find((o) => o !== p).view.you.id });
-    else
-      p.send({
-        type: "answer",
-        gap: Math.floor(Math.random() * (p.view.timeline.length + 1)),
-        guess: players.find((o) => o !== p).view.you.id,
-      });
+    else {
+      p.send({ type: "answer", gap: Math.floor(Math.random() * (p.view.timeline.length + 1)) });
+      p.send({ type: "guess", playerId: players.find((o) => o !== p).view.you.id });
+    }
   }
   await until(() => host.view.phase === "reveal", "reveal after everyone answered");
   const owners = host.view.players.filter((p) => !host.view.reveal.results[p.id]);

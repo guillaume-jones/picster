@@ -15,10 +15,10 @@ const PHASE_COLORS: Record<Phase | "home", string> = {
   show: "#1d3fb8",
   turn: "#1d3fb8",
   reveal: "#1d3fb8",
-  leaderboard: "#a3195b",
-  "final-questions": "#0d6e63",
-  "final-order": "#0d6e63",
-  "final-reveal": "#a3195b",
+  leaderboard: "#3a1d8f",
+  "final-questions": "#7a2a52",
+  "final-order": "#7a2a52",
+  "final-reveal": "#7a2a52",
   podium: "#3a1d8f",
 };
 
@@ -212,11 +212,12 @@ export function DatePicker({
   const thisYear = new Date().getFullYear();
   return (
     <div className="date-picker">
-      <select
-        value={value.y ?? ""}
-        onChange={(e) => onChange({ ...value, y: e.target.value ? Number(e.target.value) : undefined })}
-      >
-        <option value="">Year</option>
+      <select value={value.y ?? ""} onChange={(e) => onChange({ ...value, y: Number(e.target.value) })}>
+        {!value.y && (
+          <option value="" disabled>
+            Year *
+          </option>
+        )}
         {Array.from({ length: thisYear - 1949 }, (_, i) => thisYear - i).map((y) => (
           <option key={y} value={y}>
             {y}
@@ -227,7 +228,11 @@ export function DatePicker({
         value={value.m ?? ""}
         onChange={(e) => onChange({ ...value, m: e.target.value ? Number(e.target.value) : undefined })}
       >
-        <option value="">{monthOptional ? "Month?" : "Month"}</option>
+        {(monthOptional || !value.m) && (
+          <option value="" disabled={!monthOptional}>
+            {monthOptional ? "Month?" : "Month *"}
+          </option>
+        )}
         {MONTHS.map((m, i) => (
           <option key={m} value={i + 1}>
             {m}
@@ -315,36 +320,32 @@ export function Leaderboard({ view, compact = false, me }: { view: View; compact
   const settled = useSteps([900]) > 0;
   const previous = view.previousScores;
   const ranked = settled ? rankPlayers(view.players) : rankPlayers(view.players, previous);
-  const top = Math.max(1, ...view.players.map((p) => p.score));
+  const sizes = compact ? [52, 44, 40, 36] : [72, 60, 52, 40];
+  const columnWidths = `${sizes[0] * 0.6}px ${sizes[0]}px minmax(0, 1fr) auto`;
   const columns = !compact && view.players.length > 8 ? "two-col" : "";
   return (
     <ol className={`leaderboard ${compact ? "compact" : ""} ${columns}`}>
-      {ranked.map((p, i) => (
-        <motion.li
-          key={p.id}
-          layout
-          className={p.id === me ? "me" : ""}
-          transition={{ ...softSpring, delay: settled ? 0 : (ranked.length - i) * 0.05 }}
-          initial={{ x: -200, opacity: 0 }}
-          animate={{ x: 0, opacity: 1, rotate: rotationFor(p.id, compact ? 0.6 : 1.2) }}
-        >
-          <span className="rank">{i + 1}</span>
-          <Avatar player={p} size={compact ? 36 : 48} />
-          <span className="name">{p.name}</span>
-          <div className="bar-track">
-            <motion.div
-              className="bar"
-              style={{ background: p.color }}
-              initial={{ scaleX: (previous[p.id] ?? 0) / top }}
-              animate={{ scaleX: p.score / top }}
-              transition={{ ...softSpring, delay: 0.3 }}
-            />
-          </div>
-          <span className="score">
-            <CountUp from={previous[p.id] ?? 0} to={p.score} delay={0.3} />
-          </span>
-        </motion.li>
-      ))}
+      {ranked.map((p, i) => {
+        const size = sizes[Math.min(i, 3)];
+        return (
+          <motion.li
+            key={p.id}
+            layout
+            className={p.id === me ? "me" : ""}
+            style={{ fontSize: size / 2, gridTemplateColumns: columnWidths }}
+            transition={{ ...softSpring, delay: settled ? 0 : (ranked.length - i) * 0.05 }}
+            initial={{ x: -200, opacity: 0 }}
+            animate={{ x: 0, opacity: 1, rotate: rotationFor(p.id, compact ? 0.6 : 1.2) }}
+          >
+            <span className="rank">{i + 1}</span>
+            <Avatar player={p} size={size} />
+            <span className="name">{p.name}</span>
+            <span className="score">
+              <CountUp from={previous[p.id] ?? 0} to={p.score} delay={0.3} />
+            </span>
+          </motion.li>
+        );
+      })}
     </ol>
   );
 }

@@ -16,6 +16,7 @@ One laptop hosts the room on the big screen; players join from their phones with
 ```sh
 npm install
 npm run dev          # http://localhost:5173/picster/
+npm run dev:phone    # same, reachable by phones on your Wi-Fi via the lobby QR code
 node scripts/e2e.mjs # full game against the dev server (set ORIGIN if not on :5173)
 npm run deploy
 ```
