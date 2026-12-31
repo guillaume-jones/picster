@@ -81,8 +81,7 @@ await until(() => host.view?.players.every((p) => p.connected), "all connected")
 assert(host.view.vipId === players[0].view.you.id, "first player is VIP");
 
 players[1].send({ type: "continue" });
-await sleep(200);
-assert(players[1].errors.length === 1, "non-VIP can't start");
+await until(() => players[1].errors.length === 1, "non-VIP can't start");
 players[0].send({ type: "continue" });
 await until(() => host.view.phase === "upload", "upload phase");
 assert(host.view.perPlayer === 4, "3 players -> 4 photos each");
