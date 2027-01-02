@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { CODE_ALPHABET, CODE_LENGTH, CODE_PATTERN, MAX_NAME_LENGTH, PLAYER_COLORS } from "../shared/game";
 import { createRoom, joinRoom, lastRoom, navigate, toJpeg, uploadAvatar, whoami } from "./api";
+import { unlockAudio } from "./sound";
 import { Avatar, Button, Screen, Toast, Wordmark, useBackground } from "./ui";
 
 export function Landing() {
@@ -76,7 +77,8 @@ export function Landing() {
       <form onSubmit={join}>
         <input
           className="field code-field"
-          placeholder="CODE"
+          required
+          placeholder="CODE *"
           value={code}
           maxLength={CODE_LENGTH}
           autoCapitalize="characters"
@@ -87,7 +89,8 @@ export function Landing() {
         />
         <input
           className="field"
-          placeholder="Your name"
+          required
+          placeholder="Your name *"
           value={name}
           maxLength={MAX_NAME_LENGTH}
           autoComplete="nickname"
@@ -104,15 +107,20 @@ export function Landing() {
         </Button>
       </form>
 
-      <div className="divider">or</div>
-      <Button
-        variant="ghost"
-        className="host-link"
-        disabled={busy}
-        onClick={() => run(async () => navigate(`/${await createRoom()}`))}
-      >
-        Host on this screen
-      </Button>
+      <div className="host-section">
+        <div className="divider">or</div>
+        <Button
+          variant="ghost"
+          className="host-link"
+          disabled={busy}
+          onClick={() => {
+            unlockAudio();
+            run(async () => navigate(`/${await createRoom()}`));
+          }}
+        >
+          Host on this screen
+        </Button>
+      </div>
       <Toast message={error} onDone={() => setError(null)} />
     </Screen>
   );

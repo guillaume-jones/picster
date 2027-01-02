@@ -33,12 +33,17 @@ import {
   spring,
   useSteps,
 } from "./ui";
+import { HostSound } from "./HostSound";
+import { playEffect } from "./sound";
 import type { Room } from "./useRoom";
 
 const lanOrigin = document.querySelector<HTMLMetaElement>('meta[name="lan-origin"]')?.content;
 const joinOrigin = (location.hostname === "localhost" && lanOrigin) || location.origin;
 const joinHost = `${new URL(joinOrigin).host}${BASE}`;
 const floatStyle = (i: number) => ({ animationDuration: `${9 + (i % 3)}s`, animationDelay: `${i * -2.9}s` });
+
+const PODIUM_DELAYS = [2.2, 3.8, 0.6];
+const CROWN_AT = PODIUM_DELAYS[1] + 0.4;
 
 export function HostScreens({ room: r }: { room: Room }) {
   const { view } = r;
@@ -57,16 +62,19 @@ export function HostScreens({ room: r }: { room: Room }) {
   }, [view.preload]);
 
   return (
-    <AnimatePresence mode="wait">
-      {stage === "lobby" && <HostLobby key="lobby" room={r} />}
-      {stage === "upload" && <HostUpload key="upload" room={r} />}
-      {stage === "intro" && <HostIntro key="intro" view={view} />}
-      {stage === "turn" && <HostTurn key="turn" room={r} />}
-      {stage === "leaderboard" && <HostLeaderboard key="leaderboard" room={r} />}
-      {stage === "final" && <HostFinal key="final" room={r} />}
-      {stage === "final-reveal" && <HostFinalReveal key="final-reveal" room={r} />}
-      {stage === "podium" && <HostPodium key="podium" room={r} />}
-    </AnimatePresence>
+    <>
+      <HostSound room={r} crownAt={CROWN_AT} />
+      <AnimatePresence mode="wait">
+        {stage === "lobby" && <HostLobby key="lobby" room={r} />}
+        {stage === "upload" && <HostUpload key="upload" room={r} />}
+        {stage === "intro" && <HostIntro key="intro" view={view} />}
+        {stage === "turn" && <HostTurn key="turn" room={r} />}
+        {stage === "leaderboard" && <HostLeaderboard key="leaderboard" room={r} />}
+        {stage === "final" && <HostFinal key="final" room={r} />}
+        {stage === "final-reveal" && <HostFinalReveal key="final-reveal" room={r} />}
+        {stage === "podium" && <HostPodium key="podium" room={r} />}
+      </AnimatePresence>
+    </>
   );
 }
 
@@ -81,15 +89,21 @@ function Header({ view, left }: { view: View; left?: React.ReactNode }) {
   );
 }
 
+const TILE_TILTS = [-4, 3, -1.5, 5, -3, 2];
+
 function CodeTiles({ code }: { code: string }) {
   return (
     <div className="code-tiles" style={{ fontSize: "clamp(56px, 10vh, 110px)" }}>
       {[...code].map((letter, i) => (
         <motion.span
           key={i}
-          style={{ background: ACCENTS[i] }}
+          style={{
+            background: ACCENTS[i],
+            animationDuration: `${1.6 + (i % 3) * 0.3}s`,
+            animationDelay: `${i * -1.1}s`,
+          }}
           initial={{ y: 80, opacity: 0, rotate: 0 }}
-          animate={{ y: 0, opacity: 1, rotate: rotationFor(code + i, 6) }}
+          animate={{ y: 0, opacity: 1, rotate: TILE_TILTS[i] }}
           transition={{ ...spring, delay: 0.2 + i * 0.07 }}
         >
           {letter}
@@ -107,9 +121,21 @@ function HostLobby({ room }: { room: Room }) {
   const size = view.players.length > 10 ? (innerHeight < 800 ? 56 : 72) : 96;
   return (
     <Screen className="host">
+      <div className="lobby-title">
+        <Wordmark size={96} />
+        <motion.span
+          className="bubble"
+          initial={{ y: -180 }}
+          animate={{ y: 0 }}
+          transition={{ ...spring, damping: 16, delay: 0.9 }}
+        >
+          {view.players.length
+            ? `${view.players.length} player${view.players.length > 1 ? "s" : ""}${view.players.length >= MAX_PLAYERS ? " · full" : ""}`
+            : "Grab your phones"}
+        </motion.span>
+      </div>
       <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: 56, flex: 1, minHeight: 0 }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 26, justifyContent: "center" }}>
-          <Wordmark size={96} />
+        <div style={{ display: "flex", flexDirection: "column", gap: "7vh", paddingTop: "3vh" }}>
           <p className="big">
             Join at <b>{joinHost}</b>
           </p>
@@ -133,17 +159,13 @@ function HostLobby({ room }: { room: Room }) {
           </div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 28, paddingTop: 30, minHeight: 0 }}>
-          <h2 style={{ textAlign: "center" }}>
-            {view.players.length
-              ? `${view.players.length} player${view.players.length > 1 ? "s" : ""}${view.players.length >= MAX_PLAYERS ? " · full" : ""}`
-              : "Grab your phones"}
-          </h2>
           <div className="lobby-grid">
             <AnimatePresence mode="popLayout">
-              {view.players.map((p) => (
+              {view.players.map((p, i) => (
                 <motion.div
                   key={p.id}
-                  className="lobby-player"
+                  className="lobby-player float"
+                  style={floatStyle(i)}
                   layout
                   initial={{ scale: 0, rotate: -40, y: -60 }}
                   animate={{ scale: 1, rotate: rotationFor(p.id, 6), y: 0 }}
@@ -267,6 +289,12 @@ function HostTurn({ room }: { room: Room }) {
   const step = reveal ? revealStep : 0;
   const settled = useSteps([SHOW_MS - 1200], turn.photo) > 0;
   const big = view.phase === "show" && !settled;
+
+  useEffect(() => {
+    if (step === 1) playEffect("photo");
+    if (step === 2) playEffect("date");
+    if (step === 3) playEffect("owner");
+  }, [step]);
 
   const owner = reveal ? playerById(view, reveal.card.owner) : undefined;
   const cards = reveal ? view.timeline.filter((_, i) => i !== reveal.insertedAt) : view.timeline;
@@ -646,7 +674,7 @@ function HostPodium({ room }: { room: Room }) {
   const ranked = rankPlayers(view.players);
   const podium = [ranked[1], ranked[0], ranked[2]];
   const heights = ["20vh", "30vh", "13vh"];
-  const delays = [2.2, 3.8, 0.6];
+  const delays = PODIUM_DELAYS;
   const colors = ["var(--sky)", "var(--sun)", "var(--pink)"];
   const avatarSize = Math.min(140, innerHeight * 0.15);
   const crowned = useSteps([(delays[1] + 0.6) * 1000]) > 0;
